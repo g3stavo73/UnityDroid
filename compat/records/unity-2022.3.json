@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "unity_line": "2022.3",
+  "tested_versions": ["2022.3.62f3"],
+  "levels": {
+    "project_open": {
+      "status": "partial",
+      "evidence": [
+        "automation/tests/test_project.py",
+        "automation/fixtures/sample_project"
+      ],
+      "notes": "Only a hand-written fixture with this project layout has been scanned. No project produced by a real 2022.3 editor has been opened yet."
+    },
+    "runtime": {
+      "status": "not_attempted",
+      "evidence": [],
+      "notes": "No Unity player integration exists for this line."
+    },
+    "editor": {
+      "status": "not_attempted",
+      "evidence": [],
+      "notes": "Scene and prefab editing is not implemented."
+    },
+    "build": {
+      "status": "not_attempted",
+      "evidence": [],
+      "notes": "Gradle, Bee and IL2CPP on device are not implemented."
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "unity_line": "2021.3",
+  "tested_versions": [],
+  "levels": {
+    "project_open": {
+      "status": "unverified",
+      "evidence": [],
+      "notes": "The scanner reads the layout but no 2021.3 project has been scanned."
+    },
+    "runtime": {"status": "not_attempted", "evidence": [], "notes": ""},
+    "editor": {"status": "not_attempted", "evidence": [], "notes": ""},
+    "build": {"status": "not_attempted", "evidence": [], "notes": ""}
+  }
+}

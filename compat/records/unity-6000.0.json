@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "unity_line": "6000.0",
+  "tested_versions": [],
+  "levels": {
+    "project_open": {
+      "status": "unverified",
+      "evidence": [],
+      "notes": "Unity 6 writes the same project layout, but nothing has been scanned. Serialized formats and player interfaces differ from 2022.3 and are not covered by any test here."
+    },
+    "runtime": {"status": "not_attempted", "evidence": [], "notes": ""},
+    "editor": {"status": "not_attempted", "evidence": [], "notes": ""},
+    "build": {"status": "not_attempted", "evidence": [], "notes": ""}
+  }
+}

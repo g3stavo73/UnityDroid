@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/g3stavo73/UnityDroid/compat/schema/record.schema.json",
+  "title": "UnityDroid compatibility record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "unity_line", "tested_versions", "levels"],
+  "properties": {
+    "schema": {"const": 1},
+    "unity_line": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$"},
+    "tested_versions": {"type": "array", "items": {"type": "string"}},
+    "levels": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_open", "runtime", "editor", "build"],
+      "properties": {
+        "project_open": {"$ref": "#/$defs/level"},
+        "runtime": {"$ref": "#/$defs/level"},
+        "editor": {"$ref": "#/$defs/level"},
+        "build": {"$ref": "#/$defs/level"}
+      }
+    }
+  },
+  "$defs": {
+    "level": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "evidence", "notes"],
+      "properties": {
+        "status": {
+          "enum": ["verified", "partial", "unverified", "unsupported", "not_attempted"]
+        },
+        "evidence": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "string"}
+      }
+    }
+  }
+}
