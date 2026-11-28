@@ -232,3 +232,92 @@ GameObject:
     captured = capsys.readouterr()
     assert "GameObjects" in captured.out
     assert "cannot read scene" in captured.err
+
+
+SCRIPT_SCENE = """--- !u!1 &10
+GameObject:
+  m_Component:
+  - component: {fileID: 11}
+  - component: {fileID: 12}
+  m_Name: Player
+--- !u!4 &11
+Transform:
+  m_GameObject: {fileID: 10}
+  m_Father: {fileID: 0}
+--- !u!114 &12
+MonoBehaviour:
+  m_GameObject: {fileID: 10}
+  m_Script: {fileID: 11500000, guid: 9f2b1c3d4e5f60718293a4b5c6d7e8f9, type: 3}
+  m_Materials:
+  - {fileID: 2100000, guid: 11112222333344445555666677778888, type: 2}
+  m_Default: {fileID: 10303, guid: 0000000000000000f000000000000000, type: 0}
+"""
+
+PREFAB_INSTANCE_SCENE = """--- !u!1 &10
+GameObject:
+  m_Component:
+  - component: {fileID: 11}
+  m_Name: Level
+--- !u!4 &11
+Transform:
+  m_GameObject: {fileID: 10}
+  m_Father: {fileID: 0}
+--- !u!1001 &500
+PrefabInstance:
+  m_Modification:
+    m_TransformParent: {fileID: 11}
+    m_Modifications:
+    - target: {fileID: 400000, guid: aaaabbbbccccddddeeeeffff00001111, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 2
+    m_SourcePrefab: {fileID: 100100000, guid: aaaabbbbccccddddeeeeffff00001111, type: 3}
+--- !u!4 &501 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 400000, guid: aaaabbbbccccddddeeeeffff00001111, type: 3}
+  m_PrefabInstance: {fileID: 500}
+"""
+
+
+def test_external_references_are_not_local_dangling_references(tmp_path: Path) -> None:
+    report = parse_scene(_write(tmp_path, SCRIPT_SCENE))
+
+    assert report.issues == ()
+    behaviour = next(item for item in report.objects if item.type_name == "MonoBehaviour")
+    guids = {reference.guid for reference in behaviour.external_references}
+    assert "9f2b1c3d4e5f60718293a4b5c6d7e8f9" in guids
+    assert "0000000000000000f000000000000000" in guids
+    # The script file id (11500000) is not an object in this file and must not
+    # be checked as one.
+    assert all(target != 11500000 for _, target in behaviour.references)
+
+
+def test_prefab_instances_and_stripped_objects_do_not_report_dangling(tmp_path: Path) -> None:
+    report = parse_scene(_write(tmp_path, PREFAB_INSTANCE_SCENE))
+
+    assert report.issues == ()
+    assert report.prefab_sources == ("aaaabbbbccccddddeeeeffff00001111",)
+    stripped = [item for item in report.objects if item.stripped]
+    assert len(stripped) == 1
+    assert stripped[0].type_name == "Transform"
+
+
+def test_utf8_bom_is_tolerated(tmp_path: Path) -> None:
+    path = tmp_path / "Bom.unity"
+    path.write_bytes(b"\xef\xbb\xbf" + (HEADER + CAMERA_SCENE).encode("utf-8"))
+
+    report = parse_scene(path)
+
+    assert report.game_objects == 2
+    assert report.issues == ()
+
+
+def test_local_reference_without_guid_is_still_checked(tmp_path: Path) -> None:
+    body = """--- !u!1 &10
+GameObject:
+  m_Component:
+  - component: {fileID: 77}
+  m_Name: Broken
+"""
+    report = parse_scene(_write(tmp_path, body))
+
+    assert any(issue.code == "dangling_reference" for issue in report.issues)

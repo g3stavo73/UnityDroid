@@ -26,12 +26,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DOCUMENT_HEADER = re.compile(r"^--- !u!(\d+) &(-?\d+)(.*)$")
-REFERENCE = re.compile(r"\{fileID:\s*(-?\d+)\}")
+# A Unity object reference is a flow mapping. Local references have no guid;
+# external ones carry a 32-hex guid and a type. Matching only "{fileID: N}"
+# silently drops every script, material and prefab reference, so the optional
+# fields are part of the pattern, not an add-on.
+REFERENCE = re.compile(
+    r"\{fileID:\s*(-?\d+)(?:,\s*guid:\s*([0-9a-fA-F]{32}))?(?:,\s*type:\s*(\d+))?\}"
+)
 SCALAR = re.compile(r"^(\s*)([A-Za-z_][\w ]*):\s*(.*)$")
 
 CLASS_TRANSFORM = 4
 CLASS_RECT_TRANSFORM = 224
 CLASS_GAMEOBJECT = 1
+CLASS_PREFAB_INSTANCE = 1001
 
 BINARY_MAGIC = b"\x00UnityFS"
 MAX_DOCUMENTS = 1_000_000
@@ -42,6 +49,19 @@ class SceneError(ValueError):
 
 
 @dataclass(frozen=True)
+class ExternalReference:
+    """A reference that leaves this file: script, material, prefab source..."""
+
+    key: str
+    file_id: int
+    guid: str
+    type_id: int | None
+
+    def as_dict(self) -> dict[str, object]:
+        return {"key": self.key, "file_id": self.file_id, "guid": self.guid, "type": self.type_id}
+
+
+@dataclass(frozen=True)
 class SceneObject:
     file_id: int
     class_id: int
@@ -49,6 +69,8 @@ class SceneObject:
     name: str | None
     references: tuple[tuple[str, int], ...]
     position: tuple[float, float, float] | None = None
+    external_references: tuple[ExternalReference, ...] = ()
+    stripped: bool = False
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -57,7 +79,9 @@ class SceneObject:
             "type": self.type_name,
             "name": self.name,
             "position": list(self.position) if self.position else None,
+            "stripped": self.stripped,
             "references": [{"key": key, "target": target} for key, target in self.references],
+            "external_references": [item.as_dict() for item in self.external_references],
         }
 
 
@@ -110,7 +134,28 @@ class SceneReport:
 
     @property
     def error_count(self) -> int:
-        return sum(1 for issue in self.issues if issue.code != "unparsed_line")
+        return len(self.issues)
+
+    @property
+    def external_guids(self) -> tuple[str, ...]:
+        """Guids this file points at; the project index decides whether they resolve."""
+        return tuple(
+            sorted({ref.guid for obj in self.objects for ref in obj.external_references})
+        )
+
+    @property
+    def prefab_sources(self) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                {
+                    ref.guid
+                    for obj in self.objects
+                    if obj.class_id == CLASS_PREFAB_INSTANCE
+                    for ref in obj.external_references
+                    if ref.key == "m_SourcePrefab"
+                }
+            )
+        )
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -118,6 +163,8 @@ class SceneReport:
             "objects": len(self.objects),
             "game_objects": self.game_objects,
             "roots": [node.as_dict() for node in self.roots],
+            "external_guids": list(self.external_guids),
+            "prefab_sources": list(self.prefab_sources),
             "issues": [issue.as_dict() for issue in self.issues],
         }
 
@@ -164,7 +211,16 @@ def _vector(value: str) -> tuple[float, float, float] | None:
 
 
 class _Document:
-    __slots__ = ("class_id", "file_id", "stripped", "type_name", "scalars", "references", "lines")
+    __slots__ = (
+        "class_id",
+        "file_id",
+        "stripped",
+        "type_name",
+        "scalars",
+        "references",
+        "external",
+        "lines",
+    )
 
     def __init__(self, class_id: int, file_id: int, stripped: str) -> None:
         self.class_id = class_id
@@ -173,7 +229,22 @@ class _Document:
         self.type_name = ""
         self.scalars: dict[str, str] = {}
         self.references: list[tuple[str, int]] = []
+        self.external: list[ExternalReference] = []
         self.lines: list[str] = []
+
+
+def _record_references(document: _Document, key: str, text: str) -> None:
+    for match in REFERENCE.finditer(text):
+        file_id = int(match.group(1))
+        guid = match.group(2)
+        type_id = int(match.group(3)) if match.group(3) else None
+        if guid is not None:
+            # Recorded as external whether or not it is a built-in asset: the
+            # project scan decides what a built-in guid means, and counting it
+            # keeps "references checked" comparable with the text pass.
+            document.external.append(ExternalReference(key, file_id, guid.lower(), type_id))
+        else:
+            document.references.append((key, file_id))
 
 
 def _read_documents(text: str) -> tuple[list[_Document], list[SceneIssue]]:
@@ -224,17 +295,16 @@ def _read_documents(text: str) -> tuple[list[_Document], list[SceneIssue]]:
                 pending_key = key
                 continue
             current.scalars.setdefault(key, _unescape(value))
-            for reference in REFERENCE.finditer(value):
-                current.references.append((key, int(reference.group(1))))
+            _record_references(current, key, value)
             pending_key = ""
         elif stripped.startswith("- "):
-            item = stripped[2:].strip()
-            key = pending_key or "list"
-            for reference in REFERENCE.finditer(item):
-                current.references.append((f"{key}[]", int(reference.group(1))))
+            _record_references(current, f"{pending_key or 'list'}[]", stripped[2:].strip())
         else:
-            for reference in REFERENCE.finditer(raw_line):
-                current.references.append((pending_key or "inline", int(reference.group(1))))
+            # Nested keys (indented deeper than the object's own fields) still
+            # name their reference; using the enclosing key would attribute
+            # m_SourcePrefab to m_Modifications.
+            nested_key = match.group(2) if match is not None else (pending_key or "inline")
+            _record_references(current, nested_key, raw_line)
 
     if current is None and not documents:
         raise SceneError("the file contains no Unity YAML documents")
@@ -251,6 +321,8 @@ def _object_from(document: _Document) -> SceneObject | None:
         name=document.scalars.get("m_Name"),
         references=tuple(document.references),
         position=_vector(document.scalars.get("m_LocalPosition", "")),
+        external_references=tuple(document.external),
+        stripped="stripped" in document.stripped,
     )
 
 
@@ -263,7 +335,9 @@ def parse_scene(path: Path | str) -> SceneReport:
     if payload.startswith(BINARY_MAGIC) or (b"\x00" in payload[:64]):
         raise SceneError(f"{path}: binary scene serialisation is not supported by this reader")
     try:
-        text = payload.decode("utf-8")
+        # Unity on Windows writes a UTF-8 BOM; utf-8-sig removes it without
+        # treating the file as unreadable.
+        text = payload.decode("utf-8-sig")
     except UnicodeDecodeError as error:
         raise SceneError(f"{path}: not UTF-8 text: {error}") from error
 
@@ -288,6 +362,11 @@ def parse_scene(path: Path | str) -> SceneReport:
 
     known = set(by_id)
     for scene_object in objects:
+        # A stripped object and a PrefabInstance describe objects that live in
+        # another file (the source prefab). Their local identifiers belong to
+        # that file, so checking them here would report every prefab as broken.
+        if scene_object.stripped or scene_object.class_id == CLASS_PREFAB_INSTANCE:
+            continue
         for key, target in scene_object.references:
             if target != 0 and target not in known:
                 issues.append(
@@ -301,6 +380,7 @@ def parse_scene(path: Path | str) -> SceneReport:
         scene_object.file_id: scene_object
         for scene_object in objects
         if scene_object.class_id in (CLASS_TRANSFORM, CLASS_RECT_TRANSFORM)
+        and not scene_object.stripped
     }
     components: dict[int, list[int]] = {}
     transform_of: dict[int, int] = {}

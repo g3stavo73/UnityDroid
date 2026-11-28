@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from unitydroid_automation.scene import SceneError, parse_scene
 from unitydroid_automation.unity_version import (
     UnityVersion,
     VersionParseError,
@@ -63,7 +64,20 @@ TEXT_REFERENCE_SUFFIXES = {
     ".fontsettings",
 }
 
+SCENE_SUFFIXES = {".unity", ".prefab"}
 MAX_SCANNED_FILE_BYTES = 4 * 1024 * 1024
+MAX_PARSED_SCENES = 200
+# Unity's file id for the script object inside a MonoBehaviour reference.
+SCRIPT_REFERENCE_FILE_ID = 11500000
+
+SCENE_ISSUE_CODES = {
+    "dangling_reference": ("scene_dangling_reference", "warning"),
+    "duplicate_file_id": ("scene_duplicate_file_id", "warning"),
+    "dangling_father": ("scene_dangling_father", "warning"),
+    "untyped_document": ("scene_untyped_document", "info"),
+    "orphan_transform": ("scene_orphan_transform", "info"),
+    "content_outside_document": ("scene_content_outside_document", "info"),
+}
 MAX_REPORTED_REFERENCES = 50
 
 SEVERITY_RANK = {"error": 0, "warning": 1, "info": 2}
@@ -199,7 +213,9 @@ def _read_manifest(packages: Path, scan: ProjectScan, root: Path) -> None:
     if not manifest.is_file():
         return
     try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
+        # utf-8-sig: an editor that writes a BOM must not make the manifest
+        # unreadable, and a BOM is legal in a JSON text file.
+        data = json.loads(manifest.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as error:
         scan.issues.append(
             Issue(
@@ -273,6 +289,101 @@ def _collect_references(
         )
 
 
+def _scan_scenes(root: Path, scan: ProjectScan, entries: list[tuple[Path, bool]]) -> None:
+    """Reads every scene and prefab and checks the references they leave behind.
+
+    Scene references are parsed here and not by the regular-expression pass:
+    only a structured read knows that `{fileID: 11500000, guid: ...}` points at
+    a script rather than at an object in the same file.
+    """
+    scenes = sorted(
+        path
+        for path, is_directory in entries
+        if not is_directory and path.suffix in SCENE_SUFFIXES
+    )
+
+    for index, path in enumerate(scenes):
+        if index >= MAX_PARSED_SCENES:
+            scan.issues.append(
+                Issue(
+                    "scene_scan_truncated",
+                    "info",
+                    _relative(root, path),
+                    f"only the first {MAX_PARSED_SCENES} scenes were inspected",
+                )
+            )
+            break
+        relative = _relative(root, path)
+        try:
+            if path.stat().st_size > MAX_SCANNED_FILE_BYTES:
+                scan.issues.append(
+                    Issue(
+                        "scene_scan_skipped",
+                        "info",
+                        relative,
+                        f"larger than {MAX_SCANNED_FILE_BYTES} bytes",
+                    )
+                )
+                continue
+            report = parse_scene(path)
+        except (OSError, SceneError) as error:
+            scan.issues.append(Issue("scene_unreadable", "warning", relative, str(error)))
+            continue
+
+        for problem in report.issues:
+            code, severity = SCENE_ISSUE_CODES.get(
+                problem.code, (f"scene_{problem.code}", "info")
+            )
+            scan.issues.append(Issue(code, severity, relative, problem.detail))
+
+        unresolved: list[str] = []
+        for scene_object in report.objects:
+            for reference in scene_object.external_references:
+                scan.references_checked += 1
+                if reference.guid.startswith(BUILTIN_GUID_PREFIX):
+                    continue
+                owners = scan.guid_index.get(reference.guid)
+                if not owners:
+                    if reference.guid not in unresolved:
+                        unresolved.append(reference.guid)
+                    continue
+                # The index stores meta paths; the asset itself is the meta
+                # owner without its sidecar suffix.
+                owner = owners[0][: -len(".meta")] if owners[0].endswith(".meta") else owners[0]
+                if reference.file_id == SCRIPT_REFERENCE_FILE_ID and not owner.endswith(".cs"):
+                    scan.issues.append(
+                        Issue(
+                            "scene_reference_wrong_type",
+                            "warning",
+                            relative,
+                            f"a script reference resolves to {owner}, which is not C# source",
+                        )
+                    )
+
+        # Same code as the text pass: one meaning, one identifier. The message
+        # adds the object context that only a structured read can provide.
+        for guid in unresolved[:MAX_REPORTED_REFERENCES]:
+            scan.issues.append(
+                Issue(
+                    "unresolved_reference",
+                    "warning",
+                    relative,
+                    f"guid {guid} is referenced by an object in this file but not defined "
+                    "under Assets; it may belong to a package or to a project copied "
+                    "without its .meta files",
+                )
+            )
+        if len(unresolved) > MAX_REPORTED_REFERENCES:
+            scan.issues.append(
+                Issue(
+                    "unresolved_reference_truncated",
+                    "info",
+                    relative,
+                    f"{len(unresolved) - MAX_REPORTED_REFERENCES} more unresolved guids",
+                )
+            )
+
+
 def scan_project(root: Path | str) -> ProjectScan:
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
@@ -300,7 +411,7 @@ def scan_project(root: Path | str) -> ProjectScan:
     if version_file.is_file():
         try:
             parsed = parse_project_version(
-                version_file.read_text(encoding="utf-8", errors="replace")
+                version_file.read_text(encoding="utf-8-sig", errors="replace")
             )
             scan.unity_version = parsed.editor_version
             scan.revision_hash = parsed.revision_hash
@@ -411,7 +522,14 @@ def scan_project(root: Path | str) -> ProjectScan:
         for path, is_directory in entries:
             if is_directory or path.suffix not in TEXT_REFERENCE_SUFFIXES:
                 continue
+            # Scenes and prefabs are read by _scan_scenes, which attributes each
+            # reference to an object. Scanning them here as flat text would
+            # report the same guid twice with less information.
+            if path.suffix in SCENE_SUFFIXES:
+                continue
             _collect_references(path, scan, root, scan.guid_index)
+
+        _scan_scenes(root, scan, entries)
 
     scan.issues.sort(
         key=lambda issue: (SEVERITY_RANK.get(issue.severity, 9), issue.path, issue.code)
