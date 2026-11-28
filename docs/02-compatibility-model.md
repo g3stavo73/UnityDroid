@@ -33,12 +33,36 @@ explanation rather than a verdict.
 
 ## Reference resolution
 
-The scanner reads text assets that can contain references (`.unity`, `.prefab`,
-`.asset`, `.mat`, controllers, animation, atlases and similar) and extracts
-`guid: <32 hex>` pairs, which is how Unity YAML records them.
+Two readers share the work, and neither reads the same file as the other.
+
+**Scenes and prefabs** (`.unity`, `.prefab`) are read by the structured reader in
+`automation/unitydroid_automation/scene.py`. It parses one YAML document per
+object and distinguishes three kinds of reference, which a text scan cannot tell
+apart:
+
+| Reference shape | Example | Checked as |
+| --- | --- | --- |
+| Local, no GUID | `m_Father: {fileID: 11}` | Must resolve inside the same file |
+| External, GUID | `m_Script: {fileID: 11500000, guid: 9f2b...}` | Must resolve in the GUID index |
+| Built-in, zero prefix | `{fileID: 10303, guid: 0000000000000000f000...}` | Ignored, like the text pass |
+
+A reference is local only when it has no GUID. Treating `{fileID: 11500000, guid:
+...}` as local would report every script in every scene as a broken object, which
+is why the distinction belongs to the parser rather than to a filter afterwards.
+Objects marked `stripped` and `PrefabInstance` documents describe objects that
+live in the source prefab; their local identifiers belong to that file and are
+never checked here.
+
+The structured read adds one rule a text scan cannot express: a reference with
+file id `11500000` is a script reference and must resolve to `.cs`, otherwise
+`scene_reference_wrong_type` is reported. Materials, textures and prefabs are
+checked for existence only.
+
+**Everything else** (`.asset`, `.mat`, controllers, animation, atlases and
+similar) is read as text and scanned for `guid: <32 hex>` pairs.
 
 ```text
-for each reference guid g in a text asset:
+for each reference guid g:
     if g starts with 0000000000000000      -> built-in, ignore
     else if g exists in the GUID index     -> resolved
     else                                   -> unresolved_reference (warning)
@@ -68,6 +92,16 @@ it needs the package cache, which is an M4 concern.
 | `unreadable_file` | warning | A text asset could not be read |
 | `unresolved_reference_truncated` | info | Too many unresolved GUIDs; list truncated |
 | `reference_scan_skipped` | info | File exceeds the 4 MB scan limit |
+| `scene_dangling_reference` | warning | A local identifier in a scene points at an object that is not in the file |
+| `scene_duplicate_file_id` | warning | One file identifier is used by two objects |
+| `scene_dangling_father` | warning | A Transform names a parent that is not a Transform in the file |
+| `scene_reference_wrong_type` | warning | A script reference resolves to a file that is not C# source |
+| `scene_unreadable` | warning | Binary scene, invalid UTF-8 or unreadable file; not inspected |
+| `scene_untyped_document` | info | A YAML document has no object type name |
+| `scene_orphan_transform` | info | A Transform has no GameObject in the file |
+| `scene_content_outside_document` | info | Text appears before the first document header |
+| `scene_scan_skipped` | info | Scene exceeds the 4 MB parse limit |
+| `scene_scan_truncated` | info | Only the first 200 scenes were inspected |
 
 Issues are sorted by severity, then path, then code, so two runs on the same tree
 produce identical output.

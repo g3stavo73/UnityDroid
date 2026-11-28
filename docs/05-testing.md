@@ -10,7 +10,7 @@ what each layer proves, and which gaps are known.
 | Native core | `bash scripts/build-native.sh` | Any C++17 compiler | Lifecycle legality, backend policy, overlay determinism, session accounting | CI, pre-commit |
 | Host driver | `build/native/unitydroid-poc --vulkan --gles3` | Same | The full Android callback sequence completes with zero rejected transitions | CI |
 | Python tooling | `cd automation && python3 -m pytest` | Python 3.11+ | Project validation, GUID integrity, assessment rules, scene parsing, artifact inspection, reports, exit codes | CI |
-| Kotlin unit tests | `gradle :app:testDebugUnitTest` | JDK 17, SDK 35 | Import path policy and import budget, without a device | CI |
+| Kotlin unit tests | `gradle :app:testDebugUnitTest` | JDK 17, SDK 35 | Import path policy, import budget and the on-device project summary, without a device | CI |
 | Managed model | `dotnet run --project managed/tests/UnityDroid.Managed.SelfTest` | .NET 8 | Version parsing, `.meta` parsing, index and duplicate detection | CI |
 | Android compile | `gradle :app:assembleDebug` | JDK 17, SDK 35, NDK 27 | The Kotlin, JNI and CMake build produces an ARM64 APK | CI |
 | Device contract | `gradle :app:connectedDebugAndroidTest` | ARM64 device or emulator | JNI resolution, real surface sizes, lifecycle through the platform | Device lab |
@@ -18,7 +18,7 @@ what each layer proves, and which gaps are known.
 `bash scripts/test-all.sh` runs every layer this machine supports and prints the
 rest by name. A silent skip is how a project convinces itself it is tested.
 
-Current counts: **53** native tests, **74** Python tests, **14** Kotlin unit tests. Counts are exact and are
+Current counts: **53** native tests, **85** Python tests, **23** Kotlin unit tests. Counts are exact and are
 updated in the same change that adds or removes a test.
 
 ## Coverage map
@@ -59,6 +59,13 @@ change the other.
 | Non-finite input is refused at the boundary | `native/src/session.cpp`, `native/jni/unitydroid_jni.cpp` | `hardening_non_finite_configuration_is_refused`, `hardening_tick_rejects_bad_clocks`, `hardening_input_validation_rejects_garbage` |
 | An APK is reported as arm64-ready only with an ARM64 player library | `automation/unitydroid_automation/artifacts.py`, `test_artifacts.py` | `test_apk_with_arm64_player_is_ready`, `test_apk_with_arm64_abi_but_no_player_library_is_not_ready` |
 | Scene hierarchy, components and dangling references are read from Unity YAML | `automation/unitydroid_automation/scene.py`, `test_scene.py` | `test_hierarchy_components_and_positions`, `test_dangling_reference_is_reported` |
+| A GUID reference is external, a bare file id is local | `automation/unitydroid_automation/scene.py` | `test_external_references_are_not_local_dangling_references`, `test_local_reference_without_guid_is_still_checked` |
+| Prefab instances and stripped objects are not broken references | `automation/unitydroid_automation/scene.py` | `test_prefab_instances_and_stripped_objects_do_not_report_dangling` |
+| A UTF-8 BOM does not make a project unreadable | `automation/unitydroid_automation/scene.py`, `project.py` | `test_utf8_bom_is_tolerated` |
+| A script reference must resolve to C# source | `automation/unitydroid_automation/project.py` | `test_script_reference_to_a_material_is_a_type_error`, `test_script_reference_to_csharp_resolves` |
+| A scene guid is reported once, on the scene | `automation/unitydroid_automation/project.py` | `test_missing_script_is_reported_once_on_the_scene` |
+| A binary scene is reported, not guessed at | `automation/unitydroid_automation/project.py` | `test_binary_scene_is_reported_as_unreadable` |
+| The device reports the same integrity counts as the validator | `app/src/main/java/dev/unitydroid/project/ProjectSummary.kt` | `ProjectSummaryTest` |
 | Provider names cannot escape the import root | `app/src/main/java/dev/unitydroid/project/ProjectPathPolicy.kt` | `ProjectPathPolicyTest.path_separators_cannot_survive_sanitising`, `containment_rejects_siblings_and_parents` |
 | An oversized import fails instead of filling the device | `app/src/main/java/dev/unitydroid/project/ProjectPathPolicy.kt` | `ImportBudgetTest.too_many_entries_is_refused`, `too_much_data_is_refused` |
 

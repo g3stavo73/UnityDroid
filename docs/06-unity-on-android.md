@@ -101,6 +101,8 @@ installed. Implemented today:
 | Project structure and version reading | Implemented | `automation/unitydroid_automation/project.py`, `test_project_scan.py` |
 | GUID / `.meta` integrity, duplicate and orphan detection | Implemented | same, invariants I1–I5 in [compatibility model](02-compatibility-model.md) |
 | Text scene/prefab reader: object table, GameObject/component links, Transform hierarchy, dangling references | Implemented | `automation/unitydroid_automation/scene.py`, `test_scene.py` |
+| Scene and prefab references resolved against the project index, with script type checks | Implemented | `automation/unitydroid_automation/project.py`, `test_scene_project.py` |
+| On-device integrity summary shown after import | Implemented (logic), unverified on device | `app/src/main/java/dev/unitydroid/project/ProjectSummary.kt` |
 | Byte-exact import of a project tree with atomic placement | Implemented (logic), unverified on device | `app/src/main/java/dev/unitydroid/project/WorkspaceStore.kt`, `ProjectPathPolicyTest`, `ImportBudgetTest` |
 | Editing and writing serialised YAML back | Not attempted | — |
 | Asset import (textures, models, audio into Unity's internal formats) | Not attempted | Requires Unity's importers |

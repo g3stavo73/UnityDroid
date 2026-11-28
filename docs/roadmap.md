@@ -22,7 +22,8 @@ device.
 **Delivered:** portable C++ core with 53 tests, a handle registry that makes concurrent
 close safe, JNI bridge, Kotlin app shell, SAF import staged atomically, scene
 reader, artifact inspector, Kotlin unit tests, instrumented test, Python
-validator with 74 tests,
+validator with 85 tests, Kotlin JVM tests for import and integrity, an
+on-device project summary,
 compatibility records and schema, managed project index, documentation set, CI.
 
 **Exit criteria:**
@@ -30,7 +31,7 @@ compatibility records and schema, managed project index, documentation set, CI.
 | # | Criterion | State |
 | --- | --- | --- |
 | 1 | `bash scripts/build-native.sh` passes and the PoC exits `0` | Met |
-| 2 | `cd automation && python3 -m pytest` passes (74 tests) | Met |
+| 2 | `cd automation && python3 -m pytest` passes (85 tests) | Met |
 | 3 | `gradle :app:assembleDebug` produces an ARM64-only APK | Not executed here; CI job |
 | 4 | The instrumented JNI test passes on one physical device, and the result is recorded in `docs/` with device and OS build | Not executed |
 

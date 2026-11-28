@@ -11,13 +11,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import dev.unitydroid.R
+import dev.unitydroid.project.ProjectSummary
 import dev.unitydroid.project.WorkspaceStore
 import dev.unitydroid.runtime.BackendPreference
 import dev.unitydroid.runtime.GraphicsProbe
 import dev.unitydroid.runtime.RuntimeSession
 import dev.unitydroid.runtime.RuntimeState
 import dev.unitydroid.runtime.RuntimeSurfaceView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class UnityDroidActivity : AppCompatActivity() {
 
@@ -26,6 +29,7 @@ class UnityDroidActivity : AppCompatActivity() {
     private lateinit var workspaceStore: WorkspaceStore
     private var session: RuntimeSession? = null
     private var frames = 0L
+    private var projectSummary: ProjectSummary? = null
 
     private val importProject = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) importTree(uri)
@@ -122,6 +126,7 @@ class UnityDroidActivity : AppCompatActivity() {
             append('\n').append(runtime.state().name.lowercase())
             append("  backend=").append(runtime.backend())
             append("  frames=").append(frames)
+            projectSummary?.let { append("\nproject ").append(it.describe()) }
         }
         if (runtime.state() == RuntimeState.FAILED) {
             showRuntimeError("the runtime entered the failed state")
@@ -147,6 +152,8 @@ class UnityDroidActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val result = workspaceStore.importTree(uri)
+                val summary = withContext(Dispatchers.IO) { ProjectSummary.read(result.directory) }
+                projectSummary = summary
                 val detail = buildString {
                     append(getString(R.string.import_done, result.fileCount, result.projectName))
                     if (result.skippedDirectories > 0) {
@@ -154,6 +161,7 @@ class UnityDroidActivity : AppCompatActivity() {
                     }
                     if (!result.hasAssets) append(" (no Assets/ folder)")
                     if (!result.hasProjectVersion) append(" (no ProjectSettings/ProjectVersion.txt)")
+                    append('\n').append(summary.describe())
                 }
                 Toast.makeText(this@UnityDroidActivity, detail, Toast.LENGTH_LONG).show()
             } catch (error: Exception) {
