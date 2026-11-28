@@ -126,5 +126,5 @@ TEST(session_reports_bridge_metadata) {
   CHECK_EQ(session.backend(), GraphicsBackend::OpenGLES3);
   const std::string report = session.ToJson();
   CHECK(report.find(std::string("\"version\": \"") + VersionString() + "\"") != std::string::npos);
-  CHECK(report.find("\"bridge_api\": 1") != std::string::npos);
+  CHECK(report.find("\"bridge_api\": 2") != std::string::npos);
 }

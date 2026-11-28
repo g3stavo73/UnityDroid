@@ -51,41 +51,60 @@ data class RuntimeCapabilities(
 )
 
 /**
- * One running instance of the native environment. Closing is idempotent; every
- * call after [close] is ignored instead of reaching a freed handle.
+ * One running instance of the native environment.
+ *
+ * Every call and [close] run under the same monitor. A volatile handle alone is
+ * not enough: a thread could read a live handle and then block while another
+ * thread destroys the object behind it. Serialising the pair removes that
+ * window, and closing twice is a no-op rather than a double free.
+ *
+ * The native side is defended as well: handles are never reused and each call
+ * resolves through a registry that keeps the object alive for the duration of
+ * the call. Either layer alone would work; together they mean a bug in one does
+ * not become a use-after-free.
+ *
+ * Native calls are short (a state transition, a frame tick), so the monitor is
+ * not a throughput concern. Rendering will move off the main thread in M2, and
+ * that work happens inside native code, not across this boundary.
  */
 class RuntimeSession private constructor(initialHandle: Long) : Closeable {
 
-    @Volatile
+    private val lock = Any()
     private var handle: Long = initialHandle
 
     val isOpen: Boolean
-        get() = handle != 0L
+        get() = synchronized(lock) { handle != 0L }
 
-    fun initialize(): Boolean = withHandle(false) { NativeRuntime.nativeInitialize(it) }
+    fun initialize(): Boolean = call(false) { NativeRuntime.nativeInitialize(it) }
 
     fun configure(width: Int, height: Int, dpiScale: Float): Boolean =
-        withHandle(false) { NativeRuntime.nativeConfigure(it, width, height, dpiScale) }
+        call(false) { NativeRuntime.nativeConfigure(it, width, height, dpiScale) }
 
     fun surfaceCreated(width: Int, height: Int): Boolean =
-        withHandle(false) { NativeRuntime.nativeSurfaceCreated(it, width, height) }
+        call(false) { NativeRuntime.nativeSurfaceCreated(it, width, height) }
 
     fun surfaceResized(width: Int, height: Int): Boolean =
-        withHandle(false) { NativeRuntime.nativeSurfaceResized(it, width, height) }
+        call(false) { NativeRuntime.nativeSurfaceResized(it, width, height) }
 
-    fun surfaceLost(): Boolean = withHandle(false) { NativeRuntime.nativeSurfaceLost(it) }
+    fun surfaceLost(): Boolean = call(false) { NativeRuntime.nativeSurfaceLost(it) }
 
-    fun resume(): Boolean = withHandle(false) { NativeRuntime.nativeResume(it) }
+    /** Activity resumed. The intent is remembered natively and re-applied when a surface arrives. */
+    fun appResumed(): Boolean = call(false) { NativeRuntime.nativeAppResumed(it) }
 
-    fun pause(): Boolean = withHandle(false) { NativeRuntime.nativePause(it) }
+    /** Activity paused. Any running session is paused; a later resume restarts it. */
+    fun appPaused(): Boolean = call(false) { NativeRuntime.nativeAppPaused(it) }
+
+    fun resume(): Boolean = call(false) { NativeRuntime.nativeResume(it) }
+
+    fun pause(): Boolean = call(false) { NativeRuntime.nativePause(it) }
 
     fun tick(timestampNanos: Long): Boolean =
-        withHandle(false) { NativeRuntime.nativeTick(it, timestampNanos / 1_000_000_000.0) }
+        call(false) { NativeRuntime.nativeTick(it, timestampNanos / 1_000_000_000.0) }
 
-    fun stop(): Boolean = withHandle(false) { NativeRuntime.nativeStop(it) }
+    fun stop(): Boolean = call(false) { NativeRuntime.nativeStop(it) }
 
     fun fail(reason: String) {
-        withHandle(Unit) { NativeRuntime.nativeFail(it, reason) }
+        call(Unit) { NativeRuntime.nativeFail(it, reason) }
     }
 
     fun input(
@@ -95,33 +114,36 @@ class RuntimeSession private constructor(initialHandle: Long) : Closeable {
         y: Float,
         pressure: Float,
         keyCode: Int = 0,
-    ) {
-        withHandle(Unit) {
-            NativeRuntime.nativeInput(it, kind.code, pointerId, x, y, pressure, keyCode)
-        }
+    ): Boolean = call(false) {
+        NativeRuntime.nativeInput(it, kind.code, pointerId, x, y, pressure, keyCode)
     }
 
     fun state(): RuntimeState =
-        RuntimeState.fromNative(withHandle("uninitialized") { NativeRuntime.nativeState(it) })
+        RuntimeState.fromNative(call("uninitialized") { NativeRuntime.nativeState(it) })
 
-    fun backend(): String = withHandle("none") { NativeRuntime.nativeBackend(it) }
+    fun backend(): String = call("none") { NativeRuntime.nativeBackend(it) }
 
-    fun report(): String = withHandle("{}") { NativeRuntime.nativeReport(it) }
+    fun report(): String = call("{}") { NativeRuntime.nativeReport(it) }
 
     override fun close() {
-        val current = handle
-        if (current == 0L) return
-        handle = 0L
-        NativeRuntime.nativeStop(current)
-        NativeRuntime.nativeDestroy(current)
+        synchronized(lock) {
+            val current = handle
+            if (current == 0L) return
+            handle = 0L
+            NativeRuntime.nativeStop(current)
+            NativeRuntime.nativeDestroy(current)
+        }
     }
 
-    private inline fun <T> withHandle(fallback: T, block: (Long) -> T): T {
+    private inline fun <T> call(fallback: T, block: (Long) -> T): T = synchronized(lock) {
         val current = handle
-        return if (current == 0L) fallback else block(current)
+        if (current == 0L) fallback else block(current)
     }
 
     companion object {
+        /** Must match kBridgeApiVersion in native/include/unitydroid/version.hpp. */
+        const val EXPECTED_BRIDGE_API_VERSION = 2
+
         val bridgeApiVersion: Int
             get() = NativeRuntime.loadFailure?.let { 0 } ?: NativeRuntime.nativeBridgeApiVersion()
 
@@ -132,6 +154,7 @@ class RuntimeSession private constructor(initialHandle: Long) : Closeable {
             preference: BackendPreference = BackendPreference.AUTO,
         ): RuntimeSession? {
             if (NativeRuntime.loadFailure != null) return null
+            if (NativeRuntime.nativeBridgeApiVersion() != EXPECTED_BRIDGE_API_VERSION) return null
             val handle = NativeRuntime.nativeCreate(
                 capabilities.vulkan,
                 capabilities.openglEs3,

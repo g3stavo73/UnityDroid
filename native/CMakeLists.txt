@@ -10,6 +10,7 @@ add_library(unitydroid_core STATIC
   src/overlay.cpp
   src/renderer.cpp
   src/session.cpp
+  src/session_registry.cpp
   src/version.cpp
 )
 target_include_directories(unitydroid_core PUBLIC include)
@@ -36,6 +37,8 @@ else()
     tests/test_overlay.cpp
     tests/test_renderer.cpp
     tests/test_session.cpp
+    tests/test_registry.cpp
+    tests/test_hardening.cpp
   )
   target_link_libraries(unitydroid-tests PRIVATE unitydroid_core)
   add_test(NAME unitydroid-tests COMMAND unitydroid-tests)

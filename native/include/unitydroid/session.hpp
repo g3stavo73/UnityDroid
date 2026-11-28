@@ -41,6 +41,12 @@ struct LogEntry {
 struct FrameStats {
   std::uint64_t frames = 0;
   std::uint64_t ticks_while_inactive = 0;
+  // Android can deliver onResume before the surface exists; those resumes are
+  // held until the surface is ready. The count is evidence, not a defect.
+  std::uint64_t deferred_resumes = 0;
+  // Requests refused because their inputs were invalid or their transition was
+  // illegal. Kept separate from the log so a driver can assert on it.
+  std::uint64_t rejected_operations = 0;
   double first_timestamp = 0.0;
   double last_timestamp = 0.0;
   double average_frame_ms = 0.0;
@@ -50,6 +56,13 @@ struct SurfaceSize {
   int width = 0;
   int height = 0;
 };
+
+// Bounds accepted at the platform boundary. A surface larger than this is
+// either a driver bug or an attempt to force a huge allocation; both are
+// refused with a reason instead of being trusted.
+inline constexpr int kMaxSurfaceDimension = 16384;
+inline constexpr float kMinDpiScale = 0.1f;
+inline constexpr float kMaxDpiScale = 16.0f;
 
 // One running instance of the environment. Owns the lifecycle machine, the
 // selected graphics backend and the overlay surface; the platform layers
@@ -64,15 +77,27 @@ class RuntimeSession {
   RuntimeSession& operator=(const RuntimeSession&) = delete;
 
   // Returns false when the transition was rejected; the reason is in the log.
+  // A rejected call never modifies session data: inputs are validated and the
+  // transition is probed before any field is committed.
   bool Initialize();
   bool Configure(int width, int height, float dpi_scale);
   bool SurfaceCreated(int width, int height);
   bool SurfaceResized(int width, int height);
-  bool Resume();
-  bool Pause();
   bool SurfaceLost();
   bool Stop();
   void Fail(const std::string& reason);
+
+  // Explicit requests, used by the host proof of concept and by tests. They do
+  // not defer: a resume without a surface is rejected and stays rejected.
+  bool Resume();
+  bool Pause();
+
+  // Android's activity callbacks. Unlike Resume()/Pause() these are durable
+  // intents: the requested state is remembered and re-applied whenever the
+  // surface arrives or disappears, so a resume that lands before the surface
+  // cannot be lost.
+  bool OnAppResumed();
+  bool OnAppPaused();
 
   // Advances one frame. Returns false when the runtime is not running; the
   // call is still counted so a driver that keeps ticking during a pause is
@@ -89,13 +114,18 @@ class RuntimeSession {
   const OverlaySurface& overlay() const { return overlay_; }
   const InputEvent& last_input() const { return last_input_; }
   bool has_last_input() const { return has_last_input_; }
+  bool app_resumed() const { return app_resumed_; }
+  bool surface_present() const { return surface_present_; }
 
   // Deterministic JSON summary of the session; used by the PoC and by tests.
   std::string ToJson() const;
 
  private:
   bool Apply(RuntimeEvent event, const std::string& detail);
+  bool Reject(RuntimeEvent event, const std::string& detail);
+  void ReconcileRunningState();
   void RenderOverlay();
+  bool CommitSurface(int width, int height);
 
   LifecycleMachine lifecycle_;
   GraphicsCapabilities capabilities_;
@@ -109,6 +139,8 @@ class RuntimeSession {
   InputEvent last_input_;
   bool has_last_input_ = false;
   bool initialized_ = false;
+  bool app_resumed_ = false;
+  bool surface_present_ = false;
 };
 
 }  // namespace unitydroid
