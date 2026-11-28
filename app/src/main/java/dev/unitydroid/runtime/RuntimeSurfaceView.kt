@@ -17,9 +17,11 @@ import android.view.SurfaceView
  * surface loss while running) ends in the same state without this class having
  * to guess.
  *
- * Frames are driven by [Choreographer] on the main thread for this milestone;
- * the native overlay renderer is CPU-side. Moving rendering to a dedicated
- * thread with an EGL surface is milestone 2 (see docs/roadmap.md).
+ * Two independent paths exist by design. [Choreographer] drives the session
+ * tick on the main thread, which advances the deterministic runtime model. The
+ * EGL surface is handed to the native renderer, which draws on its own thread;
+ * it is attached and detached here because this view is the only component that
+ * knows when the surface is valid. Neither path decides the other's state.
  */
 class RuntimeSurfaceView(context: Context, attrs: AttributeSet? = null) :
     SurfaceView(context, attrs), SurfaceHolder.Callback, Choreographer.FrameCallback {
@@ -39,11 +41,20 @@ class RuntimeSurfaceView(context: Context, attrs: AttributeSet? = null) :
 
     fun setResumed(resumed: Boolean) {
         this.resumed = resumed
-        if (resumed) scheduleFrame() else cancelFrame()
+        val runtime = session
+        if (resumed) {
+            val surface = holder.surface
+            if (surface != null && surface.isValid) runtime?.resumeRendering(surface)
+            scheduleFrame()
+        } else {
+            runtime?.suspendRendering()
+            cancelFrame()
+        }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         if (width > 0 && height > 0) session?.surfaceCreated(width, height)
+        session?.attachRenderSurface(holder.surface)
         scheduleFrame()
     }
 
@@ -52,12 +63,14 @@ class RuntimeSurfaceView(context: Context, attrs: AttributeSet? = null) :
             // The native session treats a create-while-active as a resize, so
             // the first real size and later rotations both land correctly.
             session?.surfaceResized(width, height)
+            session?.resizeRendering(width, height)
         }
         scheduleFrame()
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         cancelFrame()
+        session?.detachRenderSurface()
         session?.surfaceLost()
     }
 

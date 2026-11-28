@@ -1,5 +1,6 @@
 package dev.unitydroid.runtime
 
+import android.view.Surface
 import java.io.Closeable
 
 enum class RuntimeState {
@@ -87,6 +88,33 @@ class RuntimeSession private constructor(initialHandle: Long) : Closeable {
         call(false) { NativeRuntime.nativeSurfaceResized(it, width, height) }
 
     fun surfaceLost(): Boolean = call(false) { NativeRuntime.nativeSurfaceLost(it) }
+
+    /**
+     * Attaches a real EGL surface to the native session and starts its rendering
+     * thread. Separate from [surfaceCreated]: the session decides whether the
+     * project runs, the renderer decides whether pixels can reach this surface,
+     * and either can exist without the other.
+     */
+    fun attachRenderSurface(surface: Surface): Boolean =
+        call(false) { NativeRuntime.nativeRenderAttach(it, surface) }
+
+    fun detachRenderSurface() {
+        call(Unit) { NativeRuntime.nativeRenderDetach(it) }
+    }
+
+    fun suspendRendering() {
+        call(Unit) { NativeRuntime.nativeRenderSuspend(it) }
+    }
+
+    fun resumeRendering(surface: Surface): Boolean =
+        call(false) { NativeRuntime.nativeRenderResume(it, surface) }
+
+    fun resizeRendering(width: Int, height: Int) {
+        call(Unit) { NativeRuntime.nativeRenderResize(it, width, height) }
+    }
+
+    /** Counters and timings from the rendering thread, as JSON. */
+    fun renderStats(): String = call("""{"attached":false}""") { NativeRuntime.nativeRenderStats(it) }
 
     /** Activity resumed. The intent is remembered natively and re-applied when a surface arrives. */
     fun appResumed(): Boolean = call(false) { NativeRuntime.nativeAppResumed(it) }

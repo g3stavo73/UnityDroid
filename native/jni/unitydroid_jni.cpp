@@ -3,10 +3,13 @@
 #include <jni.h>
 
 #include <android/log.h>
+#include <android/native_window.h>
+#include <android/native_window_jni.h>
 
 #include <memory>
 #include <string>
 
+#include "unitydroid/render_host.hpp"
 #include "unitydroid/session.hpp"
 #include "unitydroid/session_registry.hpp"
 #include "unitydroid/version.hpp"
@@ -34,6 +37,18 @@ constexpr jint kMaxTextureSizeLimit = 65536;
 SessionRegistry& Registry() {
   static SessionRegistry registry;
   return registry;
+}
+
+// One EGL/OpenGL ES renderer per session handle. Kept apart from the session
+// model so the deterministic lifecycle stays free of threads and GPU state.
+unitydroid::RenderHost& Renderers() {
+  static unitydroid::RenderHost host([] { return unitydroid::CreateGlesDevice(); });
+  return host;
+}
+
+ANativeWindow* WindowFromSurface(JNIEnv* env, jobject surface) {
+  if (surface == nullptr) return nullptr;
+  return ANativeWindow_fromSurface(env, surface);
 }
 
 std::string ToString(JNIEnv* env, jstring value) {
@@ -259,6 +274,73 @@ JNIEXPORT jstring JNICALL Java_dev_unitydroid_runtime_NativeRuntime_nativeReport
   return Guard("nativeReport", [&]() -> jstring {
     auto session = Registry().Acquire(static_cast<SessionRegistry::Handle>(handle));
     return NewString(env, session ? session->ToJson() : "{}");
+  });
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_unitydroid_runtime_NativeRuntime_nativeRenderAttach(
+    JNIEnv* env, jclass, jlong handle, jobject surface) {
+  return Guard("nativeRenderAttach", [&]() -> jboolean {
+    ANativeWindow* window = WindowFromSurface(env, surface);
+    if (window == nullptr) return JNI_FALSE;
+    std::string error;
+    const bool started =
+        Renderers().Start(static_cast<long>(handle), window, &error);
+    if (!started) {
+      __android_log_print(ANDROID_LOG_WARN, kLogTag, "render attach refused: %s", error.c_str());
+      ANativeWindow_release(window);
+      return JNI_FALSE;
+    }
+    return JNI_TRUE;
+  });
+}
+
+JNIEXPORT void JNICALL Java_dev_unitydroid_runtime_NativeRuntime_nativeRenderDetach(JNIEnv*, jclass,
+                                                                                    jlong handle) {
+  (void)Guard("nativeRenderDetach", [&]() -> jboolean {
+    Renderers().Stop(static_cast<long>(handle));
+    return JNI_TRUE;
+  });
+}
+
+JNIEXPORT void JNICALL Java_dev_unitydroid_runtime_NativeRuntime_nativeRenderSuspend(JNIEnv*,
+                                                                                     jclass,
+                                                                                     jlong handle) {
+  (void)Guard("nativeRenderSuspend", [&]() -> jboolean {
+    Renderers().Suspend(static_cast<long>(handle));
+    return JNI_TRUE;
+  });
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_unitydroid_runtime_NativeRuntime_nativeRenderResume(
+    JNIEnv* env, jclass, jlong handle, jobject surface) {
+  return Guard("nativeRenderResume", [&]() -> jboolean {
+    ANativeWindow* window = WindowFromSurface(env, surface);
+    if (window == nullptr) return JNI_FALSE;
+    std::string error;
+    const bool resumed = Renderers().Resume(static_cast<long>(handle), window, &error);
+    // Resume keeps the window when it succeeds; release only when it did not take it.
+    ANativeWindow_release(window);
+    if (!resumed) {
+      __android_log_print(ANDROID_LOG_WARN, kLogTag, "render resume refused: %s", error.c_str());
+      return JNI_FALSE;
+    }
+    return JNI_TRUE;
+  });
+}
+
+JNIEXPORT void JNICALL Java_dev_unitydroid_runtime_NativeRuntime_nativeRenderResize(
+    JNIEnv*, jclass, jlong handle, jint width, jint height) {
+  (void)Guard("nativeRenderResize", [&]() -> jboolean {
+    Renderers().Resize(static_cast<long>(handle), width, height);
+    return JNI_TRUE;
+  });
+}
+
+JNIEXPORT jstring JNICALL Java_dev_unitydroid_runtime_NativeRuntime_nativeRenderStats(JNIEnv* env,
+                                                                                       jclass,
+                                                                                       jlong handle) {
+  return Guard("nativeRenderStats", [&]() -> jstring {
+    return NewString(env, Renderers().StatsJson(static_cast<long>(handle)));
   });
 }
 

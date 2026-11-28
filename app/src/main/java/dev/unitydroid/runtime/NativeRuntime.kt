@@ -73,4 +73,16 @@ internal object NativeRuntime {
     external fun nativeBackend(handle: Long): String
     @JvmStatic
     external fun nativeReport(handle: Long): String
+
+    external fun nativeRenderAttach(handle: Long, surface: android.view.Surface): Boolean
+
+    external fun nativeRenderDetach(handle: Long)
+
+    external fun nativeRenderSuspend(handle: Long)
+
+    external fun nativeRenderResume(handle: Long, surface: android.view.Surface): Boolean
+
+    external fun nativeRenderResize(handle: Long, width: Int, height: Int)
+
+    external fun nativeRenderStats(handle: Long): String
 }
