@@ -16,7 +16,7 @@ Repository guide for anyone, human or automated, changing this codebase.
 
 | Task | Command |
 | --- | --- |
-| Build the C++ core, run 53 tests, build the PoC | `bash scripts/build-native.sh` |
+| Build the C++ core, run 69 tests, build the PoC | `bash scripts/build-native.sh` |
 | Run the PoC for a specific backend | `./build/native/unitydroid-poc --vulkan --gles3 --size 1280x720` |
 | Validate a Unity project | `cd automation && python3 -m unitydroid_automation scan <path> --records ../compat/records` |
 | Run the validator suite | `cd automation && python3 -m pytest` |

@@ -321,3 +321,66 @@ GameObject:
     report = parse_scene(_write(tmp_path, body))
 
     assert any(issue.code == "dangling_reference" for issue in report.issues)
+
+
+def test_unknown_fields_are_retained_when_raw_is_requested(tmp_path: Path) -> None:
+    scene = """%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_ObjectHideFlags: 0
+  m_Name: Prop
+  m_CustomTooling: 42
+  m_Nested:
+    m_Inner: keep-me
+  m_Component:
+  - component: {fileID: 400}
+  m_IsActive: 1
+--- !u!4 &400
+Transform:
+  m_GameObject: {fileID: 100}
+  m_LocalPosition: {x: 1, y: 2, z: 3}
+"""
+    path = tmp_path / "Main.unity"
+    path.write_text(scene, encoding="utf-8")
+
+    report = parse_scene(path, keep_raw=True)
+    game_object = next(item for item in report.objects if item.type_name == "GameObject")
+
+    assert "m_CustomTooling: 42" in game_object.raw
+    assert "m_Inner: keep-me" in game_object.raw
+    assert "m_LocalPosition: {x: 1, y: 2, z: 3}" in next(
+        item.raw for item in report.objects if item.type_name == "Transform"
+    )
+
+
+def test_raw_is_not_retained_by_default(tmp_path: Path) -> None:
+    scene = """%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_Name: Bare
+  m_Component: []
+"""
+    path = tmp_path / "Main.unity"
+    path.write_text(scene, encoding="utf-8")
+
+    report = parse_scene(path)
+    assert all(item.raw == "" for item in report.objects)
+    assert "raw" not in report.objects[0].as_dict()
+
+
+def test_report_exposes_object_detail_only_with_raw(tmp_path: Path) -> None:
+    scene = """%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_Name: Detail
+  m_CustomTooling: 7
+"""
+    path = tmp_path / "Main.unity"
+    path.write_text(scene, encoding="utf-8")
+
+    assert "detail" not in parse_scene(path).as_dict()
+    detail = parse_scene(path, keep_raw=True).as_dict()["detail"]
+    assert detail[0]["raw"].endswith("m_CustomTooling: 7")

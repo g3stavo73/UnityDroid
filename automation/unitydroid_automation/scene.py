@@ -71,9 +71,13 @@ class SceneObject:
     position: tuple[float, float, float] | None = None
     external_references: tuple[ExternalReference, ...] = ()
     stripped: bool = False
+    # The document verbatim, including fields this reader does not understand.
+    # Retained only on request: a future writer must be able to round-trip them,
+    # and dropping them is exactly how an editor corrupts a project.
+    raw: str = ""
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        payload = {
             "file_id": self.file_id,
             "class_id": self.class_id,
             "type": self.type_name,
@@ -83,6 +87,9 @@ class SceneObject:
             "references": [{"key": key, "target": target} for key, target in self.references],
             "external_references": [item.as_dict() for item in self.external_references],
         }
+        if self.raw:
+            payload["raw"] = self.raw
+        return payload
 
 
 @dataclass(frozen=True)
@@ -158,7 +165,7 @@ class SceneReport:
         )
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "path": self.path,
             "objects": len(self.objects),
             "game_objects": self.game_objects,
@@ -167,6 +174,11 @@ class SceneReport:
             "prefab_sources": list(self.prefab_sources),
             "issues": [issue.as_dict() for issue in self.issues],
         }
+        if any(item.raw for item in self.objects):
+            # Only present when raw retention was requested; a reader that is
+            # meant to rewrite a file needs the untouched documents.
+            payload["detail"] = [item.as_dict() for item in self.objects]
+        return payload
 
     def hierarchy_text(self) -> str:
         index = {node.game_object: node for node in self.nodes}
@@ -311,7 +323,7 @@ def _read_documents(text: str) -> tuple[list[_Document], list[SceneIssue]]:
     return documents, issues
 
 
-def _object_from(document: _Document) -> SceneObject | None:
+def _object_from(document: _Document, *, keep_raw: bool = False) -> SceneObject | None:
     if not document.type_name:
         return None
     return SceneObject(
@@ -323,10 +335,11 @@ def _object_from(document: _Document) -> SceneObject | None:
         position=_vector(document.scalars.get("m_LocalPosition", "")),
         external_references=tuple(document.external),
         stripped="stripped" in document.stripped,
+        raw="\n".join(document.lines) if keep_raw else "",
     )
 
 
-def parse_scene(path: Path | str) -> SceneReport:
+def parse_scene(path: Path | str, *, keep_raw: bool = False) -> SceneReport:
     path = Path(path)
     try:
         payload = path.read_bytes()
@@ -346,7 +359,7 @@ def parse_scene(path: Path | str) -> SceneReport:
     objects: list[SceneObject] = []
     by_id: dict[int, SceneObject] = {}
     for document in documents:
-        scene_object = _object_from(document)
+        scene_object = _object_from(document, keep_raw=keep_raw)
         if scene_object is None:
             issues.append(
                 SceneIssue("untyped_document", f"&{document.file_id} has no type name")

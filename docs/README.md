@@ -28,6 +28,7 @@ actually proven, and what is blocked.
 | [06-unity-on-android.md](06-unity-on-android.md) | The four meanings of "port Unity", root causes, what is implemented | Analysis |
 | [glossary.md](glossary.md) | Definitions used consistently across the repository | Reference |
 | [roadmap.md](roadmap.md) | Milestones, dependencies and exit criteria | Plan |
+| [`../experiments/debian-box64/README.md`](../experiments/debian-box64/README.md) | The Debian ARM64 + Box64 editor experiment, its procedure and its evidence template | Experiment |
 | [adr/](adr/README.md) | Decisions, their context and rejected alternatives | Decision records |
 
 ## Conventions

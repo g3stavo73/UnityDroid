@@ -72,6 +72,15 @@ The index is built from every `.meta` file under `Assets/`, so a reference to a
 package asset is reported as unresolved. That is a deliberate limitation: resolving
 it needs the package cache, which is an M4 concern.
 
+## Reading is not editing
+
+The reader keeps each object's YAML document intact when asked
+(`parse_scene(path, keep_raw=True)`, `inspect-scene --keep-raw`), including
+fields it does not understand. That is the prerequisite for a future writer, not
+a writer: no code in this repository rewrites a scene or a `.meta` file, and no
+round-trip has been proven. Project editing therefore stays unclaimed until a
+write path exists and a byte-level round-trip test passes.
+
 ## Scanner codes
 
 | Code | Severity | Meaning |

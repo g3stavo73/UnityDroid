@@ -55,12 +55,17 @@ def build_parser() -> argparse.ArgumentParser:
     scene.add_argument("scene", type=Path)
     scene.add_argument("--json", type=Path, help="write the scene report here")
     scene.add_argument("--quiet", action="store_true", help="do not print the hierarchy")
+    scene.add_argument(
+        "--keep-raw",
+        action="store_true",
+        help="retain each object's YAML verbatim, including fields this reader ignores",
+    )
     return parser
 
 
 def _inspect_scene(arguments: argparse.Namespace) -> int:
     try:
-        report = parse_scene(arguments.scene)
+        report = parse_scene(arguments.scene, keep_raw=arguments.keep_raw)
     except SceneError as error:
         print(f"cannot read scene: {error}", file=sys.stderr)
         return 2

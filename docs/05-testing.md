@@ -13,12 +13,13 @@ what each layer proves, and which gaps are known.
 | Kotlin unit tests | `gradle :app:testDebugUnitTest` | JDK 17, SDK 35 | Import path policy, import budget and the on-device project summary, without a device | CI |
 | Managed model | `dotnet run --project managed/tests/UnityDroid.Managed.SelfTest` | .NET 8 | Version parsing, `.meta` parsing, index and duplicate detection | CI |
 | Android compile | `gradle :app:assembleDebug` | JDK 17, SDK 35, NDK 27 | The Kotlin, JNI and CMake build produces an ARM64 APK | CI |
+| SDK bootstrap | `scripts/install-android-sdk.sh` | Any Linux host, or CI | Locates `sdkmanager`, otherwise downloads pinned command-line tools; installs and verifies every package | CI, local |
 | Device contract | `gradle :app:connectedDebugAndroidTest` | ARM64 device or emulator | JNI resolution, real surface sizes, lifecycle through the platform | Device lab |
 
 `bash scripts/test-all.sh` runs every layer this machine supports and prints the
 rest by name. A silent skip is how a project convinces itself it is tested.
 
-Current counts: **53** native tests, **85** Python tests, **23** Kotlin unit tests. Counts are exact and are
+Current counts: **69** native tests, **88** Python tests, **38** Kotlin unit tests. Counts are exact and are
 updated in the same change that adds or removes a test.
 
 ## Coverage map
@@ -44,6 +45,18 @@ change the other.
 | Overlay output is deterministic and content-sensitive | `native/src/overlay.cpp` | `overlay_checksum_is_deterministic_and_content_sensitive` |
 | Frames advance only while running; inactive ticks are counted | `native/src/session.cpp` | `session_runs_the_android_lifecycle` |
 | A missing graphics backend fails loudly with a reason | `native/src/session.cpp` | `session_fails_without_graphics_backend` |
+| Frames are produced by a thread the loop owns, not the caller | `native/src/render_loop.cpp` | `render_loop_renders_on_a_dedicated_thread` |
+| Suspend stops frames and resume continues them | `native/src/render_loop.cpp` | `render_loop_suspend_stops_frames_and_resume_continues` |
+| Device loss is recovered and counted | `native/src/render_loop.cpp` | `render_loop_recovers_from_device_loss` |
+| A failed recovery or a fatal error stops the loop and keeps the reason | `native/src/render_loop.cpp` | `render_loop_reports_a_failed_recovery`, `render_loop_stops_on_a_fatal_error` |
+| One renderer per session, no double attach, no leak on failure | `native/src/render_host.cpp` | `render_host_starts_one_loop_per_session`, `render_host_refuses_a_second_attach`, `render_host_reports_a_failed_attach` |
+| Render diagnostics reach the status view | `native/src/render_host.cpp` | `render_host_reports_diagnostics` |
+| The GLES device refuses to pretend on non-Android hosts | `native/src/gles_device.cpp` | `gles_device_reports_that_it_is_android_only` |
+| The byte budget is enforced before a buffer is written | `app/src/main/java/dev/unitydroid/project/TreeImporter.kt` | `TreeImporterTest` |
+| Two names that sanitise together never overwrite each other | `app/src/main/java/dev/unitydroid/project/TreeImporter.kt` | `two_names_that_sanitise_to_the_same_name_are_refused` |
+| A provider failure mid-file leaves no partial file | `app/src/main/java/dev/unitydroid/project/TreeImporter.kt` | `a_provider_failure_mid_file_leaves_nothing_behind` |
+| Metadata survives byte for byte | `app/src/main/java/dev/unitydroid/project/TreeImporter.kt` | `metadata_is_copied_byte_for_byte_and_digest_verified` |
+| Unknown scene fields can be retained verbatim | `automation/unitydroid_automation/scene.py` | `test_unknown_fields_are_retained_when_raw_is_requested` |
 | Session reports are byte-identical for identical runs | `native/src/session.cpp` | `session_output_is_deterministic` |
 | A claim without evidence is downgraded | `automation/unitydroid_automation/compat.py` | `test_claim_without_evidence_is_downgraded` |
 | An assessment never upgrades a level | `automation/unitydroid_automation/compat.py` | `test_assessment_never_upgrades_a_level` |

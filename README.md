@@ -28,8 +28,11 @@ than as a desktop interface scaled down to fit.
 | Host proof-of-concept driver over the full Android callback sequence | Implemented | `build/native/unitydroid-poc` |
 | JNI bridge with opaque handles and null safety | Implemented, unverified on device | `native/jni/unitydroid_jni.cpp` |
 | Kotlin app: surface lifecycle, input, SAF project import, capability probe | Implemented, unverified on device | `app/`, instrumented test |
-| Unity project validator: GUID integrity, orphan metadata, scene reference checks | Implemented | 85 Python tests, `automation/tests/` |
+| Unity project validator: GUID integrity, orphan metadata, scene reference checks | Implemented | 88 Python tests, `automation/tests/` |
 | On-device project summary after import: version, counts, integrity issues | Implemented (logic), unverified on device | `ProjectSummary.kt`, `ProjectSummaryTest` |
+| Bounded import: budget reserved before each write, collision and truncation detection | Implemented, JVM-tested | `TreeImporter.kt`, `TreeImporterTest` |
+| OpenGL ES 3 renderer: EGL context, shader program, triangle, device-loss recovery, render thread | Implemented, unverified on device | `native/src/gles_device.cpp`, `native/src/render_loop.cpp`, `native/src/render_host.cpp` |
+| Debian ARM64 + Box64 editor experiment | Not attempted | `experiments/debian-box64/` |
 | Unity text scene/prefab reader: object table, components, Transform hierarchy, external and prefab references | Implemented | `automation/unitydroid_automation/scene.py` |
 | Player artifact inspection: ELF ABI, `SONAME`, `DT_NEEDED`, APK ABI and player libraries | Implemented | `automation/unitydroid_automation/artifacts.py` |
 | Compatibility records with enforced evidence rules | Implemented | `compat/records/` |
@@ -80,7 +83,7 @@ Prerequisites for everything below: a C++17 compiler and Python 3.11+. The
 Android section additionally needs JDK 17, Android SDK 35 and NDK 27.
 
 ```bash
-# 1. Native core: build, run the 53 tests, drive the proof of concept
+# 1. Native core: build, run the 69 tests, drive the proof of concept
 bash scripts/build-native.sh
 ./build/native/unitydroid-poc --vulkan --gles3 --size 1280x720 --json /tmp/report.json
 

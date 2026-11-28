@@ -9,7 +9,7 @@ criteria a stranger can check without reading the code.
 | --- | --- | --- |
 | M0 Foundation | In progress | Android build and device test not yet executed |
 | M1 Project workspace on device | Not started | M0 |
-| M2 Real graphics | Not started | M0 |
+| M2 Real graphics | In progress: GLES3 renderer implemented, unverified on device | M0 device test |
 | M3 Runtime boundary | Not started | Gates G1 and G2 |
 | M4 Editing | Not started | M1, gate G3 |
 | M5 Build | Not started | Gate G4, M4 |
@@ -19,10 +19,10 @@ criteria a stranger can check without reading the code.
 **Goal:** prove the container and the validation pipeline, on the host and on a
 device.
 
-**Delivered:** portable C++ core with 53 tests, a handle registry that makes concurrent
+**Delivered:** portable C++ core with 69 tests, a handle registry that makes concurrent
 close safe, JNI bridge, Kotlin app shell, SAF import staged atomically, scene
 reader, artifact inspector, Kotlin unit tests, instrumented test, Python
-validator with 85 tests, Kotlin JVM tests for import and integrity, an
+validator with 88 tests, Kotlin JVM tests for import and integrity, an
 on-device project summary,
 compatibility records and schema, managed project index, documentation set, CI.
 
@@ -31,7 +31,7 @@ compatibility records and schema, managed project index, documentation set, CI.
 | # | Criterion | State |
 | --- | --- | --- |
 | 1 | `bash scripts/build-native.sh` passes and the PoC exits `0` | Met |
-| 2 | `cd automation && python3 -m pytest` passes (85 tests) | Met |
+| 2 | `cd automation && python3 -m pytest` passes (88 tests) | Met |
 | 3 | `gradle :app:assembleDebug` produces an ARM64-only APK | Not executed here; CI job |
 | 4 | The instrumented JNI test passes on one physical device, and the result is recorded in `docs/` with device and OS build | Not executed |
 
@@ -59,8 +59,17 @@ on-device representation of the scan, storage of the current project selection.
 
 **Goal:** replace the Choreographer-driven CPU loop with a real render loop.
 
-**Deliverables:** dedicated render thread, EGL/GLES3 backend, Vulkan backend,
-surface-loss and rotation recovery, backend recorded in the session report.
+**Delivered so far:** a dedicated render thread with lifecycle, timing and
+device-loss recovery (`render_loop.cpp`), one renderer per session
+(`render_host.cpp`), and an EGL/OpenGL ES 3 backend that creates a real context,
+compiles a program and presents a deterministic triangle (`gles_device.cpp`).
+The JNI and Kotlin surface path is wired: attaching, detaching, resizing,
+suspending and resuming follow the Android surface lifecycle. The arm64 library
+links `libEGL.so` and `libGLESv3.so`. None of it has rendered a frame on a
+device yet, so the status is **implemented, unverified**.
+
+**Remaining:** Vulkan backend, rotation/background stress test, ten-minute
+thermal recording, and the device evidence that turns the above into "verified".
 
 **Exit criteria:**
 

@@ -39,6 +39,8 @@ if skip_if_missing dotnet "managed self test"; then
   step "managed self test" dotnet run --project "$root/managed/tests/UnityDroid.Managed.SelfTest" -v quiet
 fi
 
+step "experiment probe (Debian + Box64)" bash -c "'$root/experiments/debian-box64/probe.sh' --json > /dev/null"
+
 if skip_if_missing gradle "android build"; then
   step "android unit tests" bash -c "cd '$root' && gradle :app:testDebugUnitTest --console=plain"
   step "android build" bash -c "cd '$root' && gradle :app:assembleDebug --console=plain"
