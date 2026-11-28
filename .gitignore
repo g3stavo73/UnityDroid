@@ -1,0 +1,41 @@
+# Build output
+build/
+.gradle/
+app/.cxx/
+local.properties
+*.apk
+*.aab
+*.obb
+*.idsig
+
+# Unity projects, intermediate folders and players must never be committed
+Library/
+Temp/
+Logs/
+UserSettings/
+libunity.so
+libil2cpp.so
+UnityPlayer*.so
+UnityPlayer*.jar
+*.unitypackage
+
+# IDE and OS
+.idea/
+.vscode/
+.DS_Store
+*.iml
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.venv/
+
+# .NET
+bin/
+obj/
+
+# Local agent workspace notes
+.openhands/

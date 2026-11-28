@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Native core and proof of concept
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, test and run the proof of concept
+        run: |
+          bash scripts/build-native.sh
+          ./build/native/unitydroid-poc --vulkan --gles3 --size 1280x720 --frames 5 \
+            --json build/poc-vulkan.json --ppm build/poc-vulkan.ppm
+          ./build/native/unitydroid-poc --gles3 --force-gles3 --size 720x1280 --frames 5 \
+            --json build/poc-gles3.json
+      - name: Upload proof-of-concept artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: poc-report
+          path: |
+            build/poc-vulkan.json
+            build/poc-vulkan.ppm
+            build/poc-gles3.json
+
+  python:
+    name: Project validator and compatibility records
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test runner and linter
+        run: python -m pip install --upgrade pytest ruff
+      - name: Lint
+        working-directory: automation
+        run: python -m ruff check .
+      - name: Run the suite
+        working-directory: automation
+        run: python -m pytest -q
+      - name: Scan the intentionally broken fixture
+        run: |
+          set +e
+          python -m unitydroid_automation scan automation/fixtures/sample_project \
+            --records compat/records --json build/fixture-report.json --markdown build/fixture-report.md
+          status=$?
+          set -e
+          # The fixture seeds every defect; a passing scan would mean the checks are dead.
+          test "$status" -eq 1
+        env:
+          PYTHONPATH: automation
+      - name: Upload fixture report
+        uses: actions/upload-artifact@v4
+        with:
+          name: fixture-report
+          path: build/fixture-report.*
+
+  managed:
+    name: Managed model
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build
+        run: dotnet build managed/src/UnityDroid.Managed/UnityDroid.Managed.csproj -warnaserror
+      - name: Run the self test
+        run: dotnet run --project managed/tests/UnityDroid.Managed.SelfTest
+
+  android:
+    name: Android APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install SDK packages
+        run: |
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.0.12077973" \
+            "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Assemble debug APK
+        run: gradle :app:assembleDebug --console=plain --no-daemon
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: unitydroid-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+
+  repository-guard:
+    name: No Unity binaries or build output committed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject tracked binaries and generated trees
+        run: |
+          set -e
+          forbidden=$(git ls-files | grep -E '(^|/)(libunity\.so|libil2cpp\.so|UnityPlayer[^/]*\.(so|jar)|.*\.(apk|aab|obb|unitypackage))$' || true)
+          if [ -n "$forbidden" ]; then
+            echo "Unity binaries or packaged builds must never be committed:"
+            echo "$forbidden"
+            exit 1
+          fi
+          tracked_build=$(git ls-files | grep -E '(^|/)(Library|Temp|Logs|obj|build)/' || true)
+          if [ -n "$tracked_build" ]; then
+            echo "Generated directories are tracked:"
+            echo "$tracked_build"
+            exit 1
+          fi
+          echo "repository guard passed"

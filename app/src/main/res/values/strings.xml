@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">UnityDroid</string>
+    <string name="status_idle">Runtime idle</string>
+    <string name="action_import">Import Unity project</string>
+    <string name="import_failed">Import failed: %1$s</string>
+    <string name="import_done">Imported %1$d files into %2$s</string>
+    <string name="runtime_failed">Runtime failed: %1$s</string>
+</resources>
