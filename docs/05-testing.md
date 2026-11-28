@@ -1,93 +1,111 @@
 # Testing strategy
 
-## What runs where
+A claim that is not tested is not a claim. This document lists what runs where,
+what each layer proves, and which gaps are known.
 
-| Layer | Command | Environment | Gate |
-| --- | --- | --- | --- |
-| Native core + overlay + session | `bash scripts/build-native.sh` | Any C++17 compiler | CI, pre-commit |
-| Host proof of concept | `build/native/unitydroid-poc --vulkan --gles3` | Same | CI |
-| Project validator and compat reports | `cd automation && python3 -m pytest` | Python 3.11+ | CI |
-| Managed model | `dotnet run --project managed/tests/UnityDroid.Managed.SelfTest` | .NET 8 | CI |
-| Kotlin/Gradle build | `gradle :app:assembleDebug` | JDK 17 + Android SDK 35 + NDK 27 | CI |
-| JNI contract, surface, lifecycle on device | `gradle :app:connectedDebugAndroidTest` | ARM64 device or emulator | Device lab |
-| Editor overlay on device | instrumented test comparing two identical runs' `overlay.checksum` | Device | Device lab |
+## Test layers
 
-`bash scripts/test-all.sh` runs everything that this machine can run and prints a
-skip line for the rest. It is intentionally loud about skips: a silent skip is
-how a project convinces itself it is tested.
+| Layer | Command | Environment | Proves | Gate |
+| --- | --- | --- | --- | --- |
+| Native core | `bash scripts/build-native.sh` | Any C++17 compiler | Lifecycle legality, backend policy, overlay determinism, session accounting | CI, pre-commit |
+| Host driver | `build/native/unitydroid-poc --vulkan --gles3` | Same | The full Android callback sequence completes with zero rejected transitions | CI |
+| Python tooling | `cd automation && python3 -m pytest` | Python 3.11+ | Project validation, GUID integrity, assessment rules, reports, exit codes | CI |
+| Managed model | `dotnet run --project managed/tests/UnityDroid.Managed.SelfTest` | .NET 8 | Version parsing, `.meta` parsing, index and duplicate detection | CI |
+| Android compile | `gradle :app:assembleDebug` | JDK 17, SDK 35, NDK 27 | The Kotlin, JNI and CMake build produces an ARM64 APK | CI |
+| Device contract | `gradle :app:connectedDebugAndroidTest` | ARM64 device or emulator | JNI resolution, real surface sizes, lifecycle through the platform | Device lab |
 
-## What the host tests actually cover
+`bash scripts/test-all.sh` runs every layer this machine supports and prints the
+rest by name. A silent skip is how a project convinces itself it is tested.
 
-`native/tests/` (32 tests) exercise the compiled C++ core, not a model of it:
+Current counts: **32** native tests, **46** Python tests. Counts are exact and are
+updated in the same change that adds or removes a test.
 
-- every legal and illegal lifecycle transition, including duplicate Android
-  callbacks and surface loss
-- backend selection for Vulkan/GLES3/None and forced preferences
-- overlay projection corners, grid line counts, clipping, determinism, PPM
-  encoding
-- session behaviour: frame counting, inactive ticks, input recording, JSON
-  report contents, invalid configuration rejection, byte-for-byte determinism
-  across two identical runs
+## Coverage map
 
-`automation/tests/` (42 tests) run against real directories on disk:
+Each invariant and contract rule has an owning test. If you change one side,
+change the other.
 
-- a sample Unity project with every seeded metadata defect
-- a freshly generated clean project
-- malformed versions, malformed records, missing directories, ignored names
-- report rendering and CLI exit codes
+| Rule | Source | Test |
+| --- | --- | --- |
+| I1 missing metadata is an error | `automation/unitydroid_automation/project.py` | `test_missing_meta_points_at_the_asset` |
+| I2 duplicate GUIDs are errors and name both owners | `automation/unitydroid_automation/project.py` | `test_duplicate_guid_names_the_other_owner` |
+| I2 malformed and absent GUIDs are distinct codes | `automation/unitydroid_automation/project.py` | `test_invalid_and_missing_guids_are_separate_codes` |
+| I4 ignored names need no metadata | `automation/unitydroid_automation/project.py` | `test_ignored_asset_names_need_no_meta` |
+| I5 built-in GUIDs are not unresolved references | `automation/unitydroid_automation/project.py` | `test_builtin_guids_are_not_reported_as_unresolved` |
+| Deterministic scan output | `automation/unitydroid_automation/project.py` | `test_scan_is_deterministic` |
+| Lifecycle happy path | `native/src/lifecycle.cpp` | `lifecycle_happy_path` |
+| Illegal transitions are rejected and state is unchanged | `native/src/lifecycle.cpp` | `lifecycle_rejects_events_out_of_order` |
+| Duplicate Android callbacks are tolerated | `native/src/lifecycle.cpp` | `lifecycle_tolerates_duplicate_android_callbacks` |
+| Surface loss returns to `configured` and allows recreation | `native/src/lifecycle.cpp` | `lifecycle_surface_loss_returns_to_configured` |
+| `Stop` is terminal | `native/src/lifecycle.cpp` | `lifecycle_stop_is_terminal` |
+| Backend policy prefers Vulkan, falls back to GLES3, then none | `native/src/renderer.cpp` | `renderer_prefers_vulkan_when_available`, `renderer_falls_back_to_gles3` |
+| Overlay projection maps corners to clip space | `native/src/overlay.cpp` | `overlay_projection_maps_corners_to_clip_space` |
+| Overlay output is deterministic and content-sensitive | `native/src/overlay.cpp` | `overlay_checksum_is_deterministic_and_content_sensitive` |
+| Frames advance only while running; inactive ticks are counted | `native/src/session.cpp` | `session_runs_the_android_lifecycle` |
+| A missing graphics backend fails loudly with a reason | `native/src/session.cpp` | `session_fails_without_graphics_backend` |
+| Session reports are byte-identical for identical runs | `native/src/session.cpp` | `session_output_is_deterministic` |
+| A claim without evidence is downgraded | `automation/unitydroid_automation/compat.py` | `test_claim_without_evidence_is_downgraded` |
+| An assessment never upgrades a level | `automation/unitydroid_automation/compat.py` | `test_assessment_never_upgrades_a_level` |
+| Shipped records load and match their file names | `compat/records/` | `test_repository_records_load`, `test_record_file_name_matches_unity_line` |
+| Every evidence path in a record exists | `compat/records/` | `test_evidence_paths_exist` |
+| A broken project is capped at `partial` | `automation/unitydroid_automation/compat.py` | `test_broken_metadata_caps_the_assessment` |
+| CLI exit codes distinguish errors from unreadable input | `automation/unitydroid_automation/cli.py` | `test_cli_writes_reports_and_fails_on_errors`, `test_cli_reports_unreadable_project` |
 
 ## Determinism as a test tool
 
-The overlay renderer has no GPU dependency, so its output is reproducible. Tests
-compare a checksum instead of shipping screenshots:
+The overlay renderer has no GPU dependency, so its output is reproducible:
 
-- the same lifecycle and input produce the same checksum on every machine
-- input changes the image; a different surface size changes it; clearing does not
-- the checksum is included in the session JSON report, so an instrumented device
-  test can assert that two identical runs agree on the device too. A fixed
-  golden value is deliberately not used across ABIs: pixel rounding may differ
-  between x86 and ARM64, and a flaky device test is worse than none
+- the same lifecycle and input produce the same checksum on every machine;
+- input changes the image; a different surface size changes it; clearing does not;
+- the checksum is included in the session JSON report;
+- the instrumented test asserts that two identical runs agree on the device too.
 
-This catches overlay regressions without a screenshot service and without
-pretending that a CPU-rendered overlay is the game renderer.
+A fixed golden checksum is deliberately not asserted across ABIs: pixel rounding
+may differ between x86 and ARM64, and a flaky device test is worse than no device
+test. What matters is that the same run on the same platform is stable.
 
 ## Device testing rules
 
-1. Tests that require a device must never be reported as passing on a host.
-2. Every runtime claim in `compat/records/` must name the test and the device.
-3. Sustained runs, not short bursts: thermal throttling invalidates a 30-second
-   benchmark. Record battery level, ambient conditions if known, and frame times
-   over at least 10 minutes.
-4. A rejected lifecycle transition during a device test is a failure even if the
-   app looks fine, because it means the contract in `docs/01-architecture.md` and
-   the platform disagree.
-5. Vulkan and OpenGL ES 3 are separate test runs. A device that advertises Vulkan
-   but fails to create a context is a real result and gets recorded.
+1. A test that needs a device is never reported as passing on a host.
+2. Every runtime claim in `compat/records/` names the test and the device.
+3. Sustained runs, not bursts: thermal throttling invalidates a 30-second
+   benchmark. Record at least ten minutes with battery level and thermals.
+4. A rejected lifecycle transition is a failure even if the app looks fine,
+   because it means the contract and the platform disagree.
+5. Vulkan and OpenGL ES 3 are separate runs. A device that advertises Vulkan and
+   fails to create a context is a result worth recording.
 
-## CI shape
+## Continuous integration
 
-`.github/workflows/ci.yml` has five jobs:
-
-- `native`: build and run the core tests and the proof-of-concept driver, then
-  upload both backend reports
-- `python`: lint, run the validator suite, and scan the fixture project
-  (expected to fail with errors, which the job asserts)
-- `managed`: `dotnet build` and the self test
-- `android`: `gradle :app:assembleDebug`, uploading the APK artifact
-- `repository-guard`: fail if a Unity binary, packaged build or generated
-  directory is tracked
+| Job | What it does |
+| --- | --- |
+| `native` | Builds, runs the 32 tests and the driver on both backend policies; uploads both reports |
+| `python` | Lints with Ruff, runs the 46 tests, and asserts that scanning the broken fixture exits `1` |
+| `managed` | Builds with warnings as errors and runs the self test |
+| `android` | Installs SDK 35, NDK 27 and CMake 3.22, then assembles the debug APK and uploads it |
+| `repository-guard` | Fails if a Unity binary, packaged build or generated directory is tracked |
 
 The Android job proves compilation, not behaviour. Behaviour needs the device
-lab, and the device lab is not simulated by an emulator that shares the host's
-GPU and memory characteristics.
+lab; an emulator that shares the host's CPU and memory characteristics cannot
+substitute for it.
 
-## Gaps that are known and not hidden
+## Known gaps
 
-- No test covers Unity serialization round-trips yet, because no serializer
-  exists.
-- No test covers audio, input latency, or frame pacing on real hardware.
+- No test covers Unity serialisation round-trips, because no serialiser exists.
+- No test covers audio, input latency or frame pacing on hardware.
 - The 4 MB reference-scan limit is not exercised by a fixture; it is a defensive
-  bound, and a test would need a large binary asset.
-- Kotlin unit tests are not present because the Kotlin layer contains no logic
-  worth testing in isolation: it forwards callbacks. When it grows logic (for
-  example, gesture interpretation), it needs tests.
+  bound and would need a large binary asset.
+- There are no Kotlin unit tests because the Kotlin layer owns no logic beyond
+  forwarding. When it gains logic (gesture interpretation, for example), it gains
+  tests.
+- The instrumented suite has never been executed in this environment.
+
+## Adding a test
+
+1. Put the test beside its siblings in `native/tests/` or `automation/tests/`.
+2. Use real files and real code paths. Do not mock the module under test.
+3. If the test protects an invariant, add a row to the coverage map above.
+4. Update the counts in this file, `docs/README.md`, `docs/00-feasibility.md` and
+   `docs/roadmap.md`.
+5. If the test cannot run locally, add it to the table with its gate so nobody
+   mistakes it for a host test.

@@ -183,7 +183,8 @@ def assess(scan: ProjectScan, records: Records) -> CompatibilityAssessment:
                     current.reasons
                     + (f"the project has errors that block a clean import: {broken}",),
                 )
-    if not scan.is_reference_safe:
+    runtime_rank = STATUS_RANK[levels["runtime"].status]
+    if not scan.is_reference_safe and runtime_rank > STATUS_RANK["unverified"]:
         levels["runtime"] = LevelAssessment(
             "unverified",
             levels["runtime"].reasons
