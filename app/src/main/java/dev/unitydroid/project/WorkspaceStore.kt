@@ -7,7 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
+import java.io.InputStream
 import java.util.UUID
 
 data class ImportResult(
@@ -34,8 +34,10 @@ data class ImportResult(
  * 3. Provider-supplied names are sanitised and every destination is checked
  *    against the staging root, so `..` or a separator in a document name cannot
  *    write outside it.
- * 4. The copy is bounded in entries, depth and bytes. A hostile tree fails with
- *    a clear message instead of filling the device.
+ * 4. The copy is bounded in entries, depth and bytes, and the byte budget is
+ *    enforced incrementally: each buffer is reserved before it is written, and a
+ *    file whose declared size cannot fit is refused before it is read. A hostile
+ *    or broken provider fails with a clear message instead of filling the device.
  *
  * Regenerated directories (`Library`, `Temp`, `Logs`, `obj`, dot-directories)
  * are skipped and counted. No asset or metadata file is ever modified.
@@ -66,16 +68,15 @@ class WorkspaceStore(private val context: Context) {
             if (!staging.mkdirs()) throw IOException("cannot create a staging directory in ${projectsRoot.name}")
 
             try {
-                val budget = ImportBudget()
-                val stats = CopyStats()
-                copyDirectory(tree, staging, depth = 0, budget = budget, stats = stats)
+                val report = TreeImporter(ImportBudget())
+                    .import(DocumentTreeEntry(tree, context.contentResolver), staging)
                 val destination = renameIntoPlace(staging, name)
                 ImportResult(
                     projectName = destination.name,
                     directory = destination,
-                    fileCount = stats.files,
-                    byteCount = stats.bytes,
-                    skippedDirectories = stats.skipped,
+                    fileCount = report.files,
+                    byteCount = report.bytes,
+                    skippedDirectories = report.skippedDirectories.size,
                     hasAssets = File(destination, "Assets").isDirectory,
                     hasProjectVersion = File(destination, "ProjectSettings/ProjectVersion.txt").isFile,
                 )
@@ -85,80 +86,25 @@ class WorkspaceStore(private val context: Context) {
             }
         }
 
-    private class CopyStats {
-        var files = 0
-        var bytes = 0L
-        var skipped = 0
-    }
+    /** Adapts a Storage Access Framework tree to the provider-neutral importer. */
+    private class DocumentTreeEntry(
+        private val document: DocumentFile,
+        private val resolver: android.content.ContentResolver,
+    ) : TreeEntry {
+        override val name: String? = document.name
+        override val isDirectory: Boolean = document.isDirectory
+        override val isFile: Boolean = document.isFile
 
-    private fun copyDirectory(
-        source: DocumentFile,
-        target: File,
-        depth: Int,
-        budget: ImportBudget,
-        stats: CopyStats,
-    ) {
-        budget.onDirectory(depth)
-        if (!target.isDirectory && !target.mkdirs()) {
-            throw IOException("cannot create ${target.name}")
-        }
-        for (child in source.listFiles()) {
-            val rawName = child.name ?: "entry"
-            val name = ProjectPathPolicy.sanitizeSegment(rawName)
-            if (!ProjectPathPolicy.isSafeSegment(name)) {
-                throw IOException("refusing an unsafe entry name in ${source.name}")
-            }
-            if (child.isDirectory && ProjectPathPolicy.isIgnoredDirectory(name)) {
-                stats.skipped += 1
-                continue
-            }
-            val destination = File(target, name)
-            if (!ProjectPathPolicy.isContained(target, destination)) {
-                throw IOException("the entry '$rawName' would escape the project directory")
-            }
-            when {
-                child.isDirectory -> copyDirectory(child, destination, depth + 1, budget, stats)
-                child.isFile -> copyFile(child, destination, budget, stats)
-                else -> throw IOException("'$rawName' is neither a file nor a folder")
-            }
-        }
-    }
+        // SAF reports 0 both for an empty file and for an unknown length; the
+        // importer treats anything that is not positive as unknown.
+        override val size: Long = document.length()
 
-    private fun copyFile(source: DocumentFile, target: File, budget: ImportBudget, stats: CopyStats) {
-        budget.onEntry()
-        val declaredSize = source.length()
-        val verifyDigest = target.name.endsWith(META_SUFFIX, ignoreCase = true)
-        val sourceDigest = if (verifyDigest) MessageDigest.getInstance("SHA-256") else null
+        override fun open(): InputStream =
+            resolver.openInputStream(document.uri)
+                ?: throw IOException("the provider returned no content for '${document.name}'")
 
-        val written = context.contentResolver.openInputStream(source.uri)?.use { input ->
-            target.outputStream().use { output ->
-                val buffer = ByteArray(BUFFER_BYTES)
-                var total = 0L
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    output.write(buffer, 0, read)
-                    sourceDigest?.update(buffer, 0, read)
-                    total += read
-                }
-                total
-            }
-        } ?: throw IOException("cannot read '${source.name}'")
-
-        budget.onBytes(written)
-        // Some providers report 0 for an unknown size; only compare when the
-        // provider actually promised a size.
-        if (declaredSize > 0 && written != declaredSize) {
-            throw IOException("'${source.name}' was truncated during the copy")
-        }
-        if (sourceDigest != null) {
-            val copied = sha256(target)
-            if (!copied.contentEquals(sourceDigest.digest())) {
-                throw IOException("'${source.name}' did not survive the copy byte for byte")
-            }
-        }
-        stats.files += 1
-        stats.bytes += written
+        override fun children(): List<TreeEntry> =
+            document.listFiles().map { DocumentTreeEntry(it, resolver) }
     }
 
     /**
@@ -182,22 +128,7 @@ class WorkspaceStore(private val context: Context) {
         return candidate
     }
 
-    private fun sha256(file: File): ByteArray {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(BUFFER_BYTES)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
-            }
-        }
-        return digest.digest()
-    }
-
     private companion object {
         const val STAGING_PREFIX = ".incoming-"
-        const val META_SUFFIX = ".meta"
-        const val BUFFER_BYTES = 64 * 1024
     }
 }

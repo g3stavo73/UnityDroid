@@ -68,7 +68,7 @@ class ImportLimitExceeded(message: String) : IOException(message)
 class ImportBudget(
     private val maxEntries: Int = 50_000,
     private val maxDepth: Int = 40,
-    private val maxBytes: Long = 4L * 1024 * 1024 * 1024,
+    val maxBytes: Long = 4L * 1024 * 1024 * 1024,
 ) {
     var entries: Int = 0
         private set
@@ -90,12 +90,35 @@ class ImportBudget(
         }
     }
 
-    /** Accounts bytes actually written, which providers may under-report. */
-    fun onBytes(count: Long) {
+    val remainingBytes: Long
+        get() = maxBytes - bytes
+
+    /**
+     * Reserves [count] bytes before they are written.
+     *
+     * Accounting after a write is too late: the data already occupies the
+     * device when the limit is enforced. Callers reserve each buffer first, so a
+     * file that would cross the limit never reaches the disk.
+     */
+    fun reserve(count: Long) {
         if (count < 0) throw ImportLimitExceeded("a provider reported a negative file size")
+        if (count > remainingBytes) {
+            throw ImportLimitExceeded(
+                "the project is larger than ${maxBytes / (1024 * 1024)} MB",
+            )
+        }
         bytes += count
-        if (bytes > maxBytes) {
-            throw ImportLimitExceeded("the project is larger than ${maxBytes / (1024 * 1024)} MB")
+    }
+
+    /** Refuses a file whose declared size cannot possibly fit. */
+    fun requireRoomFor(declaredBytes: Long) {
+        if (declaredBytes > remainingBytes) {
+            throw ImportLimitExceeded(
+                "a file declares ${declaredBytes} bytes but only $remainingBytes remain",
+            )
         }
     }
+
+    /** Accounts bytes already written; equivalent to reserving them late. */
+    fun onBytes(count: Long) = reserve(count)
 }
