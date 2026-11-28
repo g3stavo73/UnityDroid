@@ -1,5 +1,6 @@
 # Build output
 build/
+.kotlin/
 .gradle/
 app/.cxx/
 local.properties

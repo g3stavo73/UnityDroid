@@ -37,6 +37,9 @@ class UnityDroidActivity : AppCompatActivity() {
         surfaceView = findViewById(R.id.runtime_surface)
         statusView = findViewById(R.id.status)
         workspaceStore = WorkspaceStore(this)
+        // A previous run may have been killed mid-import; its staging copy is
+        // incomplete by definition and is not a project.
+        workspaceStore.cleanStaleStaging()
 
         surfaceView.onFrame = {
             frames += 1
@@ -61,16 +64,19 @@ class UnityDroidActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        session?.let {
-            it.resume()
-            surfaceView.setResumed(true)
-            updateStatus()
-        }
+        // Durable intent, not a one-shot call: the native session keeps it and
+        // applies it as soon as a surface exists, so a resume that arrives
+        // before surfaceCreated is not lost.
+        session?.appResumed()
+        surfaceView.setResumed(true)
+        updateStatus()
     }
 
     override fun onPause() {
+        // Stop the frame loop first: a tick after the activity paused would be
+        // refused by the session but would still cost a JNI round trip.
         surfaceView.setResumed(false)
-        session?.pause()
+        session?.appPaused()
         super.onPause()
     }
 
@@ -82,6 +88,13 @@ class UnityDroidActivity : AppCompatActivity() {
 
     private fun createRuntime() {
         val capabilities = GraphicsProbe.probe(this)
+        if (RuntimeSession.bridgeApiVersion != RuntimeSession.EXPECTED_BRIDGE_API_VERSION) {
+            showRuntimeError(
+                "native bridge ${RuntimeSession.bridgeApiVersion} does not match the expected " +
+                    RuntimeSession.EXPECTED_BRIDGE_API_VERSION,
+            )
+            return
+        }
         val runtime = RuntimeSession.create(capabilities, BackendPreference.AUTO)
         if (runtime == null) {
             showRuntimeError("the native runtime library is unavailable")
@@ -105,7 +118,7 @@ class UnityDroidActivity : AppCompatActivity() {
         val runtime = session ?: return
         statusView.text = buildString {
             append("UnityDroid ").append(RuntimeSession.version())
-            append("  bridge ").append(RuntimeSession.bridgeApiVersion())
+            append("  bridge ").append(RuntimeSession.bridgeApiVersion)
             append('\n').append(runtime.state().name.lowercase())
             append("  backend=").append(runtime.backend())
             append("  frames=").append(frames)
@@ -136,6 +149,9 @@ class UnityDroidActivity : AppCompatActivity() {
                 val result = workspaceStore.importTree(uri)
                 val detail = buildString {
                     append(getString(R.string.import_done, result.fileCount, result.projectName))
+                    if (result.skippedDirectories > 0) {
+                        append(" (${result.skippedDirectories} regenerated folders skipped)")
+                    }
                     if (!result.hasAssets) append(" (no Assets/ folder)")
                     if (!result.hasProjectVersion) append(" (no ProjectSettings/ProjectVersion.txt)")
                 }

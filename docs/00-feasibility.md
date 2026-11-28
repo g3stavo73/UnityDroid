@@ -123,7 +123,7 @@ The PoC proves the container, not Unity execution:
 - Kotlin owns the Android lifecycle and forwards it to C++ through JNI.
 - C++ owns the state machine and rejects illegal transitions instead of assuming
   that callbacks arrive in a convenient order.
-- The same C++ compiles on the host, where 32 tests and a driver exercise pause,
+- The same C++ compiles on the host, where 53 tests and a driver exercise pause,
   resume, resize, surface loss and stop.
 - Graphics capability detection uses real platform APIs, and backend selection is
   deterministic and recorded.

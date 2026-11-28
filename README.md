@@ -28,7 +28,9 @@ than as a desktop interface scaled down to fit.
 | Host proof-of-concept driver over the full Android callback sequence | Implemented | `build/native/unitydroid-poc` |
 | JNI bridge with opaque handles and null safety | Implemented, unverified on device | `native/jni/unitydroid_jni.cpp` |
 | Kotlin app: surface lifecycle, input, SAF project import, capability probe | Implemented, unverified on device | `app/`, instrumented test |
-| Unity project validator: GUID integrity, orphan metadata, reference scan | Implemented | 46 Python tests, `automation/tests/` |
+| Unity project validator: GUID integrity, orphan metadata, reference scan | Implemented | 74 Python tests, `automation/tests/` |
+| Unity text scene/prefab reader: object table, components, Transform hierarchy | Implemented | `automation/unitydroid_automation/scene.py` |
+| Player artifact inspection: ELF ABI, `SONAME`, `DT_NEEDED`, APK ABI and player libraries | Implemented | `automation/unitydroid_automation/artifacts.py` |
 | Compatibility records with enforced evidence rules | Implemented | `compat/records/` |
 | Managed model: Unity version, `.meta`, project index | Implemented, unverified | `managed/`, dependency-free self test |
 | Scene/prefab editing, player integration, on-device build | Not attempted | [Roadmap](docs/roadmap.md) |
@@ -77,7 +79,7 @@ Prerequisites for everything below: a C++17 compiler and Python 3.11+. The
 Android section additionally needs JDK 17, Android SDK 35 and NDK 27.
 
 ```bash
-# 1. Native core: build, run the 32 tests, drive the proof of concept
+# 1. Native core: build, run the 53 tests, drive the proof of concept
 bash scripts/build-native.sh
 ./build/native/unitydroid-poc --vulkan --gles3 --size 1280x720 --json /tmp/report.json
 

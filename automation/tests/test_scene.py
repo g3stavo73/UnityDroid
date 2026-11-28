@@ -1,0 +1,234 @@
+"""Tests for the Unity scene/prefab reader.
+
+The fixtures are written by hand in the format Unity emits; no Unity project or
+binary asset is committed.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from unitydroid_automation.cli import main
+from unitydroid_automation.scene import SceneError, parse_scene
+
+HEADER = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n"
+
+
+def _write(tmp_path: Path, body: str, name: str = "Scene.unity") -> Path:
+    path = tmp_path / name
+    path.write_text(HEADER + body, encoding="utf-8")
+    return path
+
+
+CAMERA_SCENE = """--- !u!29 &1
+OcclusionCullingSettings:
+  m_ObjectHideFlags: 0
+--- !u!1 &100
+GameObject:
+  m_Component:
+  - component: {fileID: 101}
+  - component: {fileID: 102}
+  m_Name: Player
+--- !u!20 &102
+Camera:
+  m_GameObject: {fileID: 100}
+  m_Depth: -1
+--- !u!4 &101
+Transform:
+  m_GameObject: {fileID: 100}
+  m_LocalPosition: {x: 1.5, y: 0, z: -3}
+  m_Father: {fileID: 0}
+  m_Children:
+  - {fileID: 201}
+--- !u!1 &200
+GameObject:
+  m_Component:
+  - component: {fileID: 201}
+  m_Name: "Camera \\"Main\\""
+--- !u!4 &201
+Transform:
+  m_GameObject: {fileID: 200}
+  m_LocalPosition: {x: 0, y: 1, z: -10}
+  m_Father: {fileID: 101}
+"""
+
+
+def test_hierarchy_components_and_positions(tmp_path: Path) -> None:
+    report = parse_scene(_write(tmp_path, CAMERA_SCENE))
+
+    assert report.object_count == 6
+    assert report.game_objects == 2
+    assert report.issues == ()
+    assert [root.name for root in report.roots] == ["Player"]
+    assert report.roots[0].components == (101, 102)
+    assert report.roots[0].position == (1.5, 0.0, -3.0)
+    assert report.roots[0].children == (200,)
+    assert "  - Camera \"Main\"" in report.hierarchy_text()
+
+
+def test_json_export_is_stable(tmp_path: Path) -> None:
+    report = parse_scene(_write(tmp_path, CAMERA_SCENE))
+
+    payload = report.as_dict()
+
+    assert payload["game_objects"] == 2
+    assert payload["roots"][0]["name"] == "Player"
+    assert payload["roots"][0]["position"] == [1.5, 0.0, -3.0]
+    assert json.loads(json.dumps(payload)) == payload
+
+
+def test_dangling_reference_is_reported(tmp_path: Path) -> None:
+    body = """--- !u!1 &10
+GameObject:
+  m_Component:
+  - component: {fileID: 999}
+  m_Name: Broken
+"""
+    report = parse_scene(_write(tmp_path, body))
+
+    codes = [issue.code for issue in report.issues]
+    assert "dangling_reference" in codes
+    assert report.error_count >= 1
+
+
+def test_duplicate_file_id_is_reported(tmp_path: Path) -> None:
+    body = """--- !u!1 &10
+GameObject:
+  m_Name: First
+--- !u!1 &10
+GameObject:
+  m_Name: Second
+"""
+    report = parse_scene(_write(tmp_path, body))
+
+    assert any(issue.code == "duplicate_file_id" for issue in report.issues)
+    assert report.game_objects == 1
+
+
+def test_document_without_type_is_reported(tmp_path: Path) -> None:
+    body = """--- !u!1 &10
+  m_Name: NoType
+"""
+    report = parse_scene(_write(tmp_path, body))
+
+    assert any(issue.code == "untyped_document" for issue in report.issues)
+
+
+def test_transform_without_game_object_is_reported(tmp_path: Path) -> None:
+    body = """--- !u!4 &50
+Transform:
+  m_GameObject: {fileID: 0}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+"""
+    report = parse_scene(_write(tmp_path, body))
+
+    assert any(issue.code == "orphan_transform" for issue in report.issues)
+
+
+def test_prefab_rect_transform_is_understood(tmp_path: Path) -> None:
+    body = """--- !u!1 &1
+GameObject:
+  m_Component:
+  - component: {fileID: 2}
+  m_Name: Panel
+--- !u!224 &2
+RectTransform:
+  m_GameObject: {fileID: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_Father: {fileID: 0}
+  m_Children: []
+"""
+    report = parse_scene(_write(tmp_path, body, "Panel.prefab"))
+
+    assert report.roots[0].transform == 2
+    assert report.roots[0].children == ()
+    assert report.issues == ()
+
+
+def test_cyclic_parents_do_not_recurse_forever(tmp_path: Path) -> None:
+    body = """--- !u!1 &1
+GameObject:
+  m_Component:
+  - component: {fileID: 11}
+  m_Name: A
+--- !u!4 &11
+Transform:
+  m_GameObject: {fileID: 1}
+  m_Father: {fileID: 21}
+--- !u!1 &2
+GameObject:
+  m_Component:
+  - component: {fileID: 21}
+  m_Name: B
+--- !u!4 &21
+Transform:
+  m_GameObject: {fileID: 2}
+  m_Father: {fileID: 11}
+"""
+    report = parse_scene(_write(tmp_path, body))
+
+    rendered = report.hierarchy_text()
+    assert "cycle" in rendered or rendered == ""
+
+
+def test_binary_scene_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "Scene.unity"
+    path.write_bytes(b"\x00UnityFS" + b"\x00" * 32)
+
+    with pytest.raises(SceneError, match="binary"):
+        parse_scene(path)
+
+
+def test_non_utf8_file_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "Scene.unity"
+    path.write_bytes(b"%YAML 1.1\n--- !u!1 &1\nGameObject:\n  m_Name: \xff\xfe\n")
+
+    with pytest.raises(SceneError, match="UTF-8"):
+        parse_scene(path)
+
+
+def test_file_without_documents_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "Scene.unity"
+    path.write_text("%YAML 1.1\n", encoding="utf-8")
+
+    with pytest.raises(SceneError, match="no Unity YAML documents"):
+        parse_scene(path)
+
+
+def test_missing_file_is_reported(tmp_path: Path) -> None:
+    with pytest.raises(SceneError, match="No such file"):
+        parse_scene(tmp_path / "absent.unity")
+
+
+def test_cli_reports_hierarchy_and_exit_codes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    good = _write(tmp_path, CAMERA_SCENE)
+    report_path = tmp_path / "scene.json"
+
+    assert main(["inspect-scene", str(good), "--json", str(report_path)]) == 0
+    written = json.loads(report_path.read_text(encoding="utf-8"))
+    assert written["game_objects"] == 2
+
+    broken = _write(
+        tmp_path,
+        """--- !u!1 &10
+GameObject:
+  m_Component:
+  - component: {fileID: 404}
+  m_Name: Broken
+""",
+        "Broken.unity",
+    )
+    assert main(["inspect-scene", str(broken)]) == 1
+
+    binary = tmp_path / "Binary.unity"
+    binary.write_bytes(b"\x00UnityFS")
+    assert main(["inspect-scene", str(binary)]) == 2
+
+    captured = capsys.readouterr()
+    assert "GameObjects" in captured.out
+    assert "cannot read scene" in captured.err

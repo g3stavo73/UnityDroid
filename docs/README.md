@@ -12,6 +12,7 @@ actually proven, and what is blocked.
 | Contributing code | [Architecture](01-architecture.md) → [Testing](05-testing.md) → [`../AGENTS.md`](../AGENTS.md) |
 | Reviewing a compatibility claim | [`../compat/README.md`](../compat/README.md) → [Compatibility model](02-compatibility-model.md) |
 | Planning build or runtime work | [Feasibility](00-feasibility.md) → [Build system](04-build-system.md) → [Reference audit](03-reference-portmaster-unity.md) |
+| Asking whether Unity can run on Android | [Running Unity on Android](06-unity-on-android.md) |
 | Looking for a definition | [Glossary](glossary.md) |
 
 ## Document map
@@ -24,6 +25,7 @@ actually proven, and what is blocked.
 | [03-reference-portmaster-unity.md](03-reference-portmaster-unity.md) | What the reference project teaches and what must not be copied | Audit record |
 | [04-build-system.md](04-build-system.md) | Build stages, on-device feasibility, the local/remote boundary | Feasibility study |
 | [05-testing.md](05-testing.md) | Test layers, commands, coverage map, device rules, known gaps | Living design |
+| [06-unity-on-android.md](06-unity-on-android.md) | The four meanings of "port Unity", root causes, what is implemented | Analysis |
 | [glossary.md](glossary.md) | Definitions used consistently across the repository | Reference |
 | [roadmap.md](roadmap.md) | Milestones, dependencies and exit criteria | Plan |
 | [adr/](adr/README.md) | Decisions, their context and rejected alternatives | Decision records |
