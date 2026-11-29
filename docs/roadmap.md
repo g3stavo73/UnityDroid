@@ -5,11 +5,16 @@ criteria a stranger can check without reading the code.
 
 ## Status
 
+Development stopped before any milestone closed. The project as specified is not
+viable: the device evidence below was never produced, and the editor path
+depends on Unity components that cannot be redistributed. The table records the
+state at the point work stopped.
+
 | Milestone | State | Blocked by |
 | --- | --- | --- |
-| M0 Foundation | In progress | Android build and device test not yet executed |
+| M0 Foundation | Halted | Android build and device test not yet executed |
 | M1 Project workspace on device | Not started | M0 |
-| M2 Real graphics | In progress: GLES3 renderer implemented, unverified on device | M0 device test |
+| M2 Real graphics | Halted: GLES3 renderer implemented, never verified on a device | M0 device test |
 | M3 Runtime boundary | Not started | Gates G1 and G2 |
 | M4 Editing | Not started | M1, gate G3 |
 | M5 Build | Not started | Gate G4, M4 |

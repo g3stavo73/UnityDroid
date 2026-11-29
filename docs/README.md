@@ -1,5 +1,10 @@
 # Documentation
 
+> **Discontinued.** Development stopped and this documentation will no longer be
+> updated. It is kept as a record of what was implemented, what was verified and
+> what remained blocked. The repository status is explained in
+> [`../README.md`](../README.md).
+
 Documentation for UnityDroid, a Unity development environment for Android ARM64.
 Start here if you need to understand what the project claims, what it has
 actually proven, and what is blocked.

@@ -4,10 +4,20 @@ A Unity development environment for Android ARM64: runtime container, editor,
 project management and build tooling, designed for phones and tablets rather
 than as a desktop interface scaled down to fit.
 
-> **Status: milestone M0 (foundation).** The runtime container, project
-> validator and compatibility model are implemented and tested. Editing scenes,
-> executing Unity content and building APKs are **not** implemented. What is
-> proven, and what is blocked on Unity licensing, is recorded in
+> **Discontinued. This repository no longer receives updates.** Development has
+> stopped because the project is not viable in its current form. No frame was
+> ever presented on a physical device, the editor path depends on Unity
+> components and licences that cannot be redistributed or bypassed, and the
+> on-device build pipeline was never demonstrated. The code, the tests and the
+> compatibility records remain published as a record of what was verified and
+> what was not, so anyone continuing this work starts from evidence rather than
+> from claims. The gates that were never met are listed in
+> [docs/roadmap.md](docs/roadmap.md).
+
+> **Last recorded state: milestone M0 (foundation).** The runtime container,
+> project validator and compatibility model are implemented and tested. Editing
+> scenes, executing Unity content and building APKs were **not** implemented.
+> What is proven, and what is blocked on Unity licensing, is recorded in
 > [docs/00-feasibility.md](docs/00-feasibility.md).
 
 ## At a glance
