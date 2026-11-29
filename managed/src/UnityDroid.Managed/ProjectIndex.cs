@@ -195,6 +195,13 @@ public sealed class ProjectIndex
             {
                 continue;
             }
+            // A .meta file is the sidecar of another entry, never an asset in
+            // its own right: counting it as one inflates the asset count and
+            // reports a missing "x.meta.meta" on every project.
+            if (name.EndsWith(".meta", StringComparison.Ordinal))
+            {
+                continue;
+            }
             yield return entry;
             if (Directory.Exists(entry))
             {

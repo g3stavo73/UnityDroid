@@ -65,6 +65,39 @@ try
     Check("duplicate guid breaks reference safety", !index.IsReferenceSafe);
     Check("resolve returns both owners", index.Resolve("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").Count == 2);
     Check("unknown guid resolves to nothing", index.Resolve("cccccccccccccccccccccccccccccccc").Count == 0);
+    Check(
+        "meta files are never reported as assets without metadata",
+        !index.Issues.Any(issue => issue.Code == "missing_meta" && issue.Path.EndsWith(".meta", StringComparison.Ordinal)));
+    Check(
+        "meta sidecars do not produce orphan warnings",
+        !index.Issues.Any(issue => issue.Code == "orphan_meta"));
+
+    // A well-formed project must scan clean: no issue of any severity.
+    var cleanRoot = Path.Combine(Path.GetTempPath(), "unitydroid-selftest-clean-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        Directory.CreateDirectory(Path.Combine(cleanRoot, "Assets", "Scenes"));
+        Directory.CreateDirectory(Path.Combine(cleanRoot, "ProjectSettings"));
+        File.WriteAllText(
+            Path.Combine(cleanRoot, "ProjectSettings", "ProjectVersion.txt"),
+            "m_EditorVersion: 2022.3.62f3\n");
+        File.WriteAllText(
+            Path.Combine(cleanRoot, "Assets", "Scenes.meta"),
+            "fileFormatVersion: 2\nguid: 11111111111111111111111111111111\nDefaultImporter:\n  externalObjects: {}\n");
+        File.WriteAllText(Path.Combine(cleanRoot, "Assets", "Scenes", "Main.unity"), "%YAML 1.1\n");
+        File.WriteAllText(
+            Path.Combine(cleanRoot, "Assets", "Scenes", "Main.unity.meta"),
+            "fileFormatVersion: 2\nguid: 22222222222222222222222222222222\nDefaultImporter:\n  externalObjects: {}\n");
+
+        var clean = ProjectIndex.Scan(cleanRoot);
+        Check("clean project has no issues", clean.Issues.Count == 0);
+        Check("clean project is reference safe", clean.IsReferenceSafe);
+        Check("clean project counts one asset", clean.AssetCount == 1);
+    }
+    finally
+    {
+        Directory.Delete(cleanRoot, recursive: true);
+    }
 }
 finally
 {

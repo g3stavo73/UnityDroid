@@ -36,6 +36,21 @@ std::string Escape(const std::string& value) {
   return out;
 }
 
+bool ValidSize(int width, int height) {
+  return width > 0 && height > 0 && width <= kMaxSurfaceDimension &&
+         height <= kMaxSurfaceDimension;
+}
+
+bool ValidDpi(float dpi) {
+  return std::isfinite(dpi) && dpi >= kMinDpiScale && dpi <= kMaxDpiScale;
+}
+
+bool ValidPercent(float value) { return std::isfinite(value) && value >= 0.0f && value <= 1.0f; }
+
+std::string SizeText(int width, int height) {
+  return std::to_string(width) + "x" + std::to_string(height);
+}
+
 std::string Number(double value) {
   if (!std::isfinite(value)) return "0";
   std::ostringstream stream;
@@ -67,7 +82,37 @@ bool RuntimeSession::Apply(RuntimeEvent event, const std::string& detail) {
   const Transition transition = lifecycle_.Apply(event);
   log_.push_back(LogEntry{stats_.last_timestamp, event, transition.to, transition.accepted,
                           transition.accepted ? detail : transition.reason});
+  if (!transition.accepted) ++stats_.rejected_operations;
   return transition.accepted;
+}
+
+bool RuntimeSession::Reject(RuntimeEvent event, const std::string& detail) {
+  ++stats_.rejected_operations;
+  log_.push_back(LogEntry{stats_.last_timestamp, event, state(), false, detail});
+  return false;
+}
+
+// Turns the two durable Android facts (activity resumed, surface present) into
+// lifecycle transitions. Every entry point that can change either fact calls
+// this, so no ordering of callbacks can leave the runtime active with no
+// surface or idle with one.
+void RuntimeSession::ReconcileRunningState() {
+  const bool can_run = app_resumed_ && surface_present_;
+  const RuntimeState current = state();
+  if (can_run && (current == RuntimeState::SurfaceReady || current == RuntimeState::Suspended)) {
+    Apply(RuntimeEvent::Resume, "auto-resume: activity resumed with a surface");
+    return;
+  }
+  if (!can_run && current == RuntimeState::Running) {
+    Apply(RuntimeEvent::Pause, "auto-pause: activity paused or surface lost");
+  }
+}
+
+bool RuntimeSession::CommitSurface(int width, int height) {
+  surface_ = SurfaceSize{width, height};
+  overlay_.Resize(width, height);
+  RenderOverlay();
+  return true;
 }
 
 bool RuntimeSession::Initialize() {
@@ -83,54 +128,91 @@ bool RuntimeSession::Initialize() {
 }
 
 bool RuntimeSession::Configure(int width, int height, float dpi_scale) {
-  if (width <= 0 || height <= 0 || !(dpi_scale > 0.0f)) {
+  if (!ValidSize(width, height) || !ValidDpi(dpi_scale)) {
     Fail("invalid surface configuration");
     return false;
   }
-  surface_ = SurfaceSize{width, height};
+  // The transition is probed before anything is written, so a rejected
+  // configure leaves the previous size, scale and overlay untouched.
+  if (!Apply(RuntimeEvent::Configure,
+             "size=" + SizeText(width, height) + " dpi=" + Number(dpi_scale))) {
+    return false;
+  }
   dpi_scale_ = dpi_scale;
-  overlay_.Resize(width, height);
-  RenderOverlay();
-  return Apply(RuntimeEvent::Configure, "size=" + std::to_string(width) + "x" +
-                                            std::to_string(height) + " dpi=" +
-                                            Number(dpi_scale));
+  return CommitSurface(width, height);
 }
 
 bool RuntimeSession::SurfaceCreated(int width, int height) {
-  if (width <= 0 || height <= 0) {
-    Fail("surface created without a size");
-    return false;
+  if (!ValidSize(width, height)) {
+    return Reject(RuntimeEvent::SurfaceCreated, "invalid surface size " + SizeText(width, height));
   }
-  surface_ = SurfaceSize{width, height};
-  overlay_.Resize(width, height);
-  RenderOverlay();
-  return Apply(RuntimeEvent::SurfaceCreated,
-               "size=" + std::to_string(width) + "x" + std::to_string(height));
+  const RuntimeState current = state();
+  if (current == RuntimeState::Running || current == RuntimeState::Suspended) {
+    // Some devices deliver surfaceCreated again after a resize instead of
+    // surfaceChanged; treat it as the resize it is.
+    return SurfaceResized(width, height);
+  }
+  if (!Apply(RuntimeEvent::SurfaceCreated, "size=" + SizeText(width, height))) return false;
+  surface_present_ = true;
+  CommitSurface(width, height);
+  ReconcileRunningState();
+  return true;
 }
 
 bool RuntimeSession::SurfaceResized(int width, int height) {
-  if (width <= 0 || height <= 0) {
-    Fail("surface resized to an empty size");
-    return false;
+  if (!ValidSize(width, height)) {
+    return Reject(RuntimeEvent::SurfaceResized, "invalid surface size " + SizeText(width, height));
   }
-  surface_ = SurfaceSize{width, height};
-  overlay_.Resize(width, height);
-  RenderOverlay();
-  return Apply(RuntimeEvent::SurfaceResized,
-               "size=" + std::to_string(width) + "x" + std::to_string(height));
+  if (!Apply(RuntimeEvent::SurfaceResized, "size=" + SizeText(width, height))) return false;
+  surface_present_ = true;
+  return CommitSurface(width, height);
 }
 
 bool RuntimeSession::Resume() { return Apply(RuntimeEvent::Resume, "resume"); }
 
 bool RuntimeSession::Pause() { return Apply(RuntimeEvent::Pause, "pause"); }
 
-bool RuntimeSession::SurfaceLost() { return Apply(RuntimeEvent::SurfaceLost, "surface_lost"); }
+bool RuntimeSession::SurfaceLost() {
+  if (!Apply(RuntimeEvent::SurfaceLost, "surface_lost")) return false;
+  surface_present_ = false;
+  return true;
+}
 
-bool RuntimeSession::Stop() { return Apply(RuntimeEvent::Stop, "stop"); }
+bool RuntimeSession::Stop() {
+  app_resumed_ = false;
+  return Apply(RuntimeEvent::Stop, "stop");
+}
+
+bool RuntimeSession::OnAppResumed() {
+  const RuntimeState current = state();
+  if (current == RuntimeState::Stopped || current == RuntimeState::Failed) {
+    return Reject(RuntimeEvent::Resume, "activity resumed after the session ended");
+  }
+  app_resumed_ = true;
+  if (!surface_present_) ++stats_.deferred_resumes;
+  ReconcileRunningState();
+  return true;
+}
+
+bool RuntimeSession::OnAppPaused() {
+  app_resumed_ = false;
+  ReconcileRunningState();
+  return state() != RuntimeState::Stopped;
+}
 
 void RuntimeSession::Fail(const std::string& reason) { Apply(RuntimeEvent::Fail, reason); }
 
 bool RuntimeSession::Tick(double timestamp_seconds) {
+  if (!std::isfinite(timestamp_seconds) || timestamp_seconds < 0.0) {
+    ++stats_.rejected_operations;
+    return false;
+  }
+  // A clock that moves backwards produces negative frame times and a bogus
+  // average; refuse the frame instead of recording nonsense.
+  if (stats_.frames > 0 && timestamp_seconds < stats_.last_timestamp) {
+    ++stats_.rejected_operations;
+    return false;
+  }
   stats_.last_timestamp = timestamp_seconds;
   if (state() != RuntimeState::Running) {
     ++stats_.ticks_while_inactive;
@@ -149,6 +231,12 @@ bool RuntimeSession::Tick(double timestamp_seconds) {
 }
 
 void RuntimeSession::OnInput(const InputEvent& event) {
+  const int kind = static_cast<int>(event.kind);
+  if (kind < 0 || kind > static_cast<int>(InputKind::KeyUp) || event.pointer_id < 0 ||
+      !std::isfinite(event.x) || !std::isfinite(event.y) || !ValidPercent(event.pressure)) {
+    ++stats_.rejected_operations;
+    return;
+  }
   last_input_ = event;
   has_last_input_ = true;
   if (state() == RuntimeState::Running) RenderOverlay();
@@ -184,9 +272,13 @@ std::string RuntimeSession::ToJson() const {
       << ", \"max_texture_size\": " << capabilities_.max_texture_size << ", \"device\": \""
       << Escape(capabilities_.device_name) << "\"},\n";
   out << "  \"surface\": {\"width\": " << surface_.width << ", \"height\": " << surface_.height
-      << ", \"dpi_scale\": " << Number(dpi_scale_) << "},\n";
+      << ", \"dpi_scale\": " << Number(dpi_scale_)
+      << ", \"present\": " << (surface_present_ ? "true" : "false") << "},\n";
+  out << "  \"app_resumed\": " << (app_resumed_ ? "true" : "false") << ",\n";
   out << "  \"stats\": {\"frames\": " << stats_.frames
       << ", \"ticks_while_inactive\": " << stats_.ticks_while_inactive
+      << ", \"deferred_resumes\": " << stats_.deferred_resumes
+      << ", \"rejected_operations\": " << stats_.rejected_operations
       << ", \"average_frame_ms\": " << Number(stats_.average_frame_ms)
       << ", \"first_timestamp\": " << Number(stats_.first_timestamp)
       << ", \"last_timestamp\": " << Number(stats_.last_timestamp) << "},\n";

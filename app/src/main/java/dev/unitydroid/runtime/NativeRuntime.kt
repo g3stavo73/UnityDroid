@@ -31,7 +31,7 @@ internal object NativeRuntime {
     ): Long
 
     @JvmStatic
-    external fun nativeDestroy(handle: Long)
+    external fun nativeDestroy(handle: Long): Boolean
     @JvmStatic
     external fun nativeInitialize(handle: Long): Boolean
     @JvmStatic
@@ -42,6 +42,10 @@ internal object NativeRuntime {
     external fun nativeSurfaceResized(handle: Long, width: Int, height: Int): Boolean
     @JvmStatic
     external fun nativeSurfaceLost(handle: Long): Boolean
+    @JvmStatic
+    external fun nativeAppResumed(handle: Long): Boolean
+    @JvmStatic
+    external fun nativeAppPaused(handle: Long): Boolean
     @JvmStatic
     external fun nativeResume(handle: Long): Boolean
     @JvmStatic
@@ -57,7 +61,7 @@ internal object NativeRuntime {
         y: Float,
         pressure: Float,
         keyCode: Int,
-    )
+    ): Boolean
 
     @JvmStatic
     external fun nativeFail(handle: Long, reason: String)
@@ -69,4 +73,16 @@ internal object NativeRuntime {
     external fun nativeBackend(handle: Long): String
     @JvmStatic
     external fun nativeReport(handle: Long): String
+
+    external fun nativeRenderAttach(handle: Long, surface: android.view.Surface): Boolean
+
+    external fun nativeRenderDetach(handle: Long)
+
+    external fun nativeRenderSuspend(handle: Long)
+
+    external fun nativeRenderResume(handle: Long, surface: android.view.Surface): Boolean
+
+    external fun nativeRenderResize(handle: Long, width: Int, height: Int)
+
+    external fun nativeRenderStats(handle: Long): String
 }

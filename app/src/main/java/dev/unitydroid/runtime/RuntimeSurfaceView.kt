@@ -9,10 +9,19 @@ import android.view.SurfaceView
 
 /**
  * Owns the window surface and forwards the Android surface lifecycle to the
- * native session. Frames are driven by [Choreographer] on the main thread for
- * the proof of concept; the native overlay renderer is CPU-side, so this is
- * enough to measure the contract. Moving rendering to a dedicated thread with
- * an EGL/Vulkan surface is milestone 2 (see docs/roadmap.md).
+ * native session.
+ *
+ * The view forwards facts; it does not decide when the runtime runs. The native
+ * session reconciles "activity resumed" and "surface present" itself, so every
+ * ordering Android can produce (surface before resume, resume before surface,
+ * surface loss while running) ends in the same state without this class having
+ * to guess.
+ *
+ * Two independent paths exist by design. [Choreographer] drives the session
+ * tick on the main thread, which advances the deterministic runtime model. The
+ * EGL surface is handed to the native renderer, which draws on its own thread;
+ * it is attached and detached here because this view is the only component that
+ * knows when the surface is valid. Neither path decides the other's state.
  */
 class RuntimeSurfaceView(context: Context, attrs: AttributeSet? = null) :
     SurfaceView(context, attrs), SurfaceHolder.Callback, Choreographer.FrameCallback {
@@ -32,26 +41,36 @@ class RuntimeSurfaceView(context: Context, attrs: AttributeSet? = null) :
 
     fun setResumed(resumed: Boolean) {
         this.resumed = resumed
-        if (resumed) scheduleFrame() else cancelFrame()
+        val runtime = session
+        if (resumed) {
+            val surface = holder.surface
+            if (surface != null && surface.isValid) runtime?.resumeRendering(surface)
+            scheduleFrame()
+        } else {
+            runtime?.suspendRendering()
+            cancelFrame()
+        }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        attachSurface()
+        if (width > 0 && height > 0) session?.surfaceCreated(width, height)
+        session?.attachRenderSurface(holder.surface)
+        scheduleFrame()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        val runtime = session ?: return
-        when (runtime.state()) {
-            RuntimeState.SURFACE_READY, RuntimeState.RUNNING, RuntimeState.SUSPENDED ->
-                runtime.surfaceResized(width, height)
-
-            else -> runtime.surfaceCreated(width, height)
+        if (width > 0 && height > 0) {
+            // The native session treats a create-while-active as a resize, so
+            // the first real size and later rotations both land correctly.
+            session?.surfaceResized(width, height)
+            session?.resizeRendering(width, height)
         }
         scheduleFrame()
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         cancelFrame()
+        session?.detachRenderSurface()
         session?.surfaceLost()
     }
 
@@ -59,6 +78,8 @@ class RuntimeSurfaceView(context: Context, attrs: AttributeSet? = null) :
         frameScheduled = false
         val runtime = session
         if (runtime == null || !resumed || !holder.surface.isValid) return
+        // tick() is refused unless the session is running, which is exactly the
+        // condition the session reconciles for us.
         if (runtime.tick(frameTimeNanos)) onFrame?.invoke(frameTimeNanos)
         scheduleFrame()
     }
@@ -72,13 +93,14 @@ class RuntimeSurfaceView(context: Context, attrs: AttributeSet? = null) :
             MotionEvent.ACTION_CANCEL -> InputKind.POINTER_CANCEL
             else -> return true
         }
+        if (event.pointerCount <= 0) return true
         val index = event.actionIndex.coerceIn(0, event.pointerCount - 1)
         runtime.input(
             kind = kind,
             pointerId = event.getPointerId(index),
             x = event.getX(index),
             y = event.getY(index),
-            pressure = event.getPressure(index),
+            pressure = event.getPressure(index).coerceIn(0f, 1f),
         )
         return true
     }
@@ -86,14 +108,6 @@ class RuntimeSurfaceView(context: Context, attrs: AttributeSet? = null) :
     override fun onDetachedFromWindow() {
         cancelFrame()
         super.onDetachedFromWindow()
-    }
-
-    // surfaceCreated can run before the view has been measured, so the size may
-    // still be zero; surfaceChanged then creates the surface instead.
-    private fun attachSurface() {
-        val runtime = session ?: return
-        if (width > 0 && height > 0) runtime.surfaceCreated(width, height)
-        scheduleFrame()
     }
 
     private fun scheduleFrame() {

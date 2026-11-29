@@ -82,6 +82,21 @@ def test_broken_metadata_caps_the_assessment(tmp_path, sample_project):
     assert any("missing_meta" in reason for reason in assessment.levels["project_open"].reasons)
 
 
+def test_assessment_never_upgrades_a_level(tmp_path, sample_project):
+    write_record(tmp_path, "2022.3.json")
+    data = json.loads((tmp_path / "2022.3.json").read_text(encoding="utf-8"))
+    data["levels"]["runtime"] = {
+        "status": "not_attempted",
+        "evidence": [],
+        "notes": "no player path exists yet",
+    }
+    (tmp_path / "2022.3.json").write_text(json.dumps(data), encoding="utf-8")
+
+    assessment = assess(scan_project(sample_project), Records.load(tmp_path))
+    # Broken references cannot lift a level that was never attempted.
+    assert assessment.levels["runtime"].status == "not_attempted"
+
+
 def test_unrecorded_line_is_unknown(tmp_path, clean_project):
     write_record(tmp_path, "2022.3.json")
     records = Records.load(tmp_path)
